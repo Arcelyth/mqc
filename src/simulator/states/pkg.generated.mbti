@@ -3,7 +3,6 @@ package "Arcelyth/mqc/simulator/states"
 
 import {
   "Arcelyth/mqc/circuit",
-  "Arcelyth/mqc/internal",
   "Arcelyth/mqc/maths",
   "moonbitlang/core/debug",
 }
@@ -36,7 +35,7 @@ pub fn DensityMatrix::entries(Self) -> Array[@maths.Complex]
 pub fn DensityMatrix::entry(Self, Int32, Int32) -> @maths.Complex raise StateError
 pub fn DensityMatrix::from_mixture(Array[StateVector], Array[Double]) -> Self raise StateError
 pub fn DensityMatrix::from_state(StateVector) -> Self raise StateError
-pub fn DensityMatrix::marginal_probabilities(Self, Array[Int32]) -> Array[Double] raise @internal.ShapeError
+pub fn DensityMatrix::marginal_probabilities(Self, Array[Int32]) -> Array[Double] raise @maths.ShapeError
 pub fn DensityMatrix::probabilities(Self) -> Array[Double]
 pub fn DensityMatrix::purity(Self) -> Double
 pub fn DensityMatrix::size(Self) -> Int32
@@ -65,7 +64,7 @@ pub fn SimulationStateBase::records(Self) -> @maths.Array3[Int32]
 pub impl @circuit.MeasurementRecord for SimulationStateBase
 
 pub struct StateVector {
-  shape : @internal.Shape
+  shape : @maths.Shape
   re : Array[Double]
   im : Array[Double]
 }
@@ -75,11 +74,11 @@ pub fn StateVector::basis(Array[UInt32], Int32) -> Self raise StateError
 pub fn StateVector::dim(Self) -> Array[UInt32]
 pub fn StateVector::from_amplitudes(Array[UInt32], Array[@maths.Complex], tolerance? : Double) -> Self raise StateError
 pub fn StateVector::inner_product(Self, Self) -> @maths.Complex raise StateError
-pub fn StateVector::marginal_probabilities(Self, Array[Int32]) -> Array[Double] raise @internal.ShapeError
+pub fn StateVector::marginal_probabilities(Self, Array[Int32]) -> Array[Double] raise @maths.ShapeError
 pub fn StateVector::norm_squared(Self) -> Double
 pub fn StateVector::probabilities(Self) -> Array[Double]
 pub fn StateVector::size(Self) -> Int32
-pub fn StateVector::zero(Array[UInt32]) -> Self
+pub fn StateVector::zero(Array[UInt32]) -> Self raise StateError
 
 type StateVectorState
 pub fn StateVectorState::apply(Self, @circuit.Instruction[Int32]) -> Unit raise
@@ -88,7 +87,7 @@ pub fn StateVectorState::copy(Self) -> Self
 pub fn StateVectorState::dim(Self) -> Array[UInt32]
 pub fn StateVectorState::from_state(StateVector, seed? : UInt64) -> Self raise StateError
 pub fn StateVectorState::measurement_layout(Self) -> Map[String, Array[(Int32, Int32)]]
-pub fn StateVectorState::new(Array[UInt32], seed? : UInt64) -> Self
+pub fn StateVectorState::new(Array[UInt32], seed? : UInt64) -> Self raise StateError
 pub fn StateVectorState::records(Self) -> @maths.Array3[Int32]
 pub fn StateVectorState::statevector(Self) -> StateVector
 pub fn StateVectorState::validate(Self) -> Unit raise StateError
@@ -96,6 +95,6 @@ pub fn StateVectorState::validate(Self) -> Unit raise StateError
 // Type aliases
 pub type MeasurementLayout = Map[String, Array[(Int32, Int32)]]
 
-pub using @internal {type ShapeError}
+pub using @maths {type ShapeError}
 
 // Traits

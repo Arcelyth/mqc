@@ -2,7 +2,7 @@
 /// An immutable unitary gate.
 struct Gate {
   label : String
-  shape : @internal.Shape
+  shape : @maths.Shape
   /// Immutable numerical kernel, shared by derived values when possible.
   kernel_value : &UnitaryKernel
 }
@@ -22,16 +22,20 @@ pub fn Gate::unitary(
   dimensions : Array[UInt32],
   matrix : Array[@maths.Complex],
   tolerance~ : Double = 1.0e-10,
-) -> Gate raise CircuitError {
+) -> Gate raise {
   if tolerance.is_nan() ||
     tolerance.is_inf() ||
     tolerance <= 0.0 ||
     tolerance > 1.0e-6 {
     raise InvalidGate("tolerance must be finite and in (0, 1e-6]")
   }
-  let shape = @internal.Shape::new(dimensions)
+  let shape = @maths.Shape::new(dimensions)
   let size = shape.size()
-  if matrix.length() != size * size {
+  let entries = size.to_int64() * size.to_int64()
+  if entries > 2147483647L {
+    raise SizeLimit(2147483647)
+  }
+  if matrix.length().to_int64() != entries {
     raise InvalidGate("matrix size does not match the shape")
   }
   for entry in matrix {
@@ -69,8 +73,8 @@ pub fn Gate::from_kernel(
   name : String,
   dimensions : Array[UInt32],
   kernel : &UnitaryKernel,
-) -> Gate raise CircuitError {
-  let shape = @internal.Shape::new(dimensions)
+) -> Gate raise {
+  let shape = @maths.Shape::new(dimensions)
   let size = shape.size()
   if LinearKernel::size(kernel) != size {
     raise InvalidGate("kernel dimension or workspace is invalid")
@@ -85,8 +89,8 @@ pub fn Gate::monomial(
   dimensions : Array[UInt32],
   columns : Array[Int32],
   phases : Array[@maths.Complex],
-) -> Gate raise CircuitError {
-  let shape = @internal.Shape::new(dimensions)
+) -> Gate raise {
+  let shape = @maths.Shape::new(dimensions)
   let size = shape.size()
   if columns.length() != size || phases.length() != size {
     raise InvalidGate("permutation size does not match the shape")
@@ -118,10 +122,13 @@ pub fn Gate::diagonal(
   name : String,
   dimensions : Array[UInt32],
   phases : Array[@maths.Complex],
-) -> Gate raise CircuitError {
-  let shape = @internal.Shape::new(dimensions)
-  let size = shape.size()
-  Gate::monomial(name, dimensions, Array::makei(size, fn(i) { i }), phases)
+) -> Gate raise {
+  Gate::monomial(
+    name,
+    dimensions,
+    Array::makei(phases.length(), i => i),
+    phases,
+  )
 }
 
 ///|
@@ -145,7 +152,7 @@ pub fn Gate::size(self : Gate) -> Int32 {
 }
 
 ///|
-pub fn Gate::shape(self : Gate) -> @internal.Shape {
+pub fn Gate::shape(self : Gate) -> @maths.Shape {
   self.shape
 }
 
@@ -178,13 +185,13 @@ pub fn Gate::controlled(
   self : Gate,
   control_dimensions~ : Array[UInt32] = [2U],
   control_values? : Array[UInt32],
-) -> Gate raise CircuitError {
+) -> Gate raise {
   let shape = control_dimensions.copy()
   for i in 0..<self.shape.length() {
     shape.push(self.shape[i])
   }
 
-  let size = @internal.Shape::new(shape).size()
+  let controlled_shape = @maths.Shape::new(shape)
   let values = control_values.unwrap_or_else(fn() {
     control_dimensions.map(fn(dimension) { dimension - 1U })
   })
@@ -205,7 +212,7 @@ pub fn Gate::controlled(
   }
   Gate::from_kernel("C(" + self.label + ")", shape, ControlledKernel::{
     inner: self.kernel_value,
-    size,
+    size: controlled_shape.size(),
     offset: block * self.size(),
   })
 }

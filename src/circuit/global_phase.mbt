@@ -10,7 +10,7 @@ fn GlobalPhase::new(angle : ParamExpr) -> GlobalPhase {
     .constant_value()
     .map(value => Gate::{
       label: "global phase",
-      shape: @internal.Shape::new([]),
+      shape: try! @maths.Shape::new([]),
       kernel_value: MonomialKernel::{
         columns: [0],
         phases: [@maths.Complex::phase(value)],

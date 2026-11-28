@@ -8,6 +8,27 @@ import {
 // Values
 
 // Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror ShapeError {
+  NegativeDimension(Int32, Int32)
+  ExtentOverflow(Int32, UInt32)
+  ShapeSizeOverflow
+  InvalidBasis(Int32)
+  DuplicateQid(Int32)
+}
+pub fn ShapeError::equal(Self, Self) -> Bool
+pub fn ShapeError::not_equal(Self, Self) -> Bool
+pub fn ShapeError::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror TensorError {
+  NegativeExtent(Int32, Int32)
+  TensorVolumeOverflow
+  TensorLengthMismatch(Int32, Int32)
+}
+pub fn TensorError::equal(Self, Self) -> Bool
+pub fn TensorError::not_equal(Self, Self) -> Bool
+pub fn TensorError::to_repr(Self) -> @debug.Repr
 
 // Types and methods
 type Array3[T]
@@ -43,6 +64,40 @@ pub impl Add for Complex
 pub impl Mul for Complex
 pub impl Neg for Complex
 pub impl Sub for Complex
+
+#derive(Eq, @debug.Debug)
+pub struct Shape {
+  // private fields
+}
+pub fn Shape::equal(Self, Self) -> Bool
+pub fn Shape::from_signed(ArrayView[Int32]) -> Self raise ShapeError
+#alias("_[_]")
+pub fn Shape::get(Self, Int32) -> UInt32
+pub fn Shape::length(Self) -> Int32
+pub fn Shape::new(ArrayView[UInt32]) -> Self raise ShapeError
+pub fn Shape::not_equal(Self, Self) -> Bool
+pub fn Shape::offset(Self, ArrayView[Int32]) -> Int32?
+pub fn Shape::selected_size(Self, Array[Int32]) -> Int32 raise ShapeError
+pub fn Shape::size(Self) -> Int32
+pub fn Shape::strides(Self) -> Array[Int32] raise ShapeError
+pub fn Shape::to_array(Self) -> Array[UInt32]
+pub fn Shape::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+type Tensor[T]
+pub fn[T] Tensor::elements(Self[T]) -> ArrayView[T]
+pub fn[T : Eq] Tensor::equal(Self[T], Self[T]) -> Bool
+pub fn[T] Tensor::from_array(ArrayView[Int32], ArrayView[T]) -> Self[T] raise TensorError
+pub fn[T] Tensor::from_shape(Shape, ArrayView[T]) -> Self[T] raise TensorError
+pub fn[T] Tensor::generate(ArrayView[Int32], (ReadOnlyArray[Int32]) -> T) -> Self[T] raise TensorError
+pub fn[T] Tensor::get(Self[T], ArrayView[Int32]) -> T?
+pub fn[T] Tensor::length(Self[T]) -> Int32
+pub fn[T] Tensor::make(ArrayView[Int32], T) -> Self[T] raise TensorError
+pub fn[T : Eq] Tensor::not_equal(Self[T], Self[T]) -> Bool
+pub fn[T] Tensor::rank(Self[T]) -> Int32
+pub fn[T] Tensor::shape(Self[T]) -> Shape
+pub fn[T] Tensor::to_array(Self[T]) -> Array[T]
+pub fn[T : @debug.Debug] Tensor::to_repr(Self[T]) -> @debug.Repr
 
 // Type aliases
 

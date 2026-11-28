@@ -1,13 +1,12 @@
 ///|
-fn expect_invalid_gate(
-  make : () -> @circuit.Gate raise @circuit.CircuitError,
-) -> Unit raise {
+fn expect_invalid_gate(make : () -> @circuit.Gate raise) -> Unit raise {
   let result = Ok(make()) catch { error => Err(error) }
   assert_true(result is Err(@circuit.CircuitError::InvalidGate(_)))
 }
 
 ///|
 test "unitary rejects incorrect size, nonunitary columns, and nonfinite entries" {
+  assert_eq(@circuit.Gate::unitary("empty", [0U], []).size(), 0)
   let zero = @maths.Complex::real(0.0)
   let one = @maths.Complex::real(1.0)
   for

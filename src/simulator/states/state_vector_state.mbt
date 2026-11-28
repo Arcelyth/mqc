@@ -10,12 +10,12 @@ struct StateVectorState {
 pub fn StateVectorState::new(
   dimensions : Array[UInt32],
   seed? : UInt64,
-) -> StateVectorState {
+) -> StateVectorState raise StateError {
   let vector = StateVector::zero(dimensions)
   {
     base: SimulationStateBase::new(seed?),
     vector,
-    strides: vector.shape.strides(),
+    strides: state_strides(vector.shape),
   }
 }
 
@@ -28,7 +28,7 @@ pub fn StateVectorState::from_state(
   {
     base: SimulationStateBase::new(seed?),
     vector: { shape: state.shape, re: state.re.copy(), im: state.im.copy(), },
-    strides: state.shape.strides(),
+    strides: state_strides(state.shape),
   }
 }
 

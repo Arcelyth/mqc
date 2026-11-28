@@ -5,24 +5,27 @@ struct DensityMatrixState {
   /// Current density matrix.
   matrix : DensityMatrix
   /// Row wire dimensions followed by column wire dimensions.
-  tensor_shape : @internal.Shape
+  tensor_shape : @maths.Shape
   /// Steps between adjacent wire digits in the flattened matrix.
   tensor_strides : Array[Int32]
 }
 
 ///|
-fn density_state(matrix : DensityMatrix, seed : UInt64?) -> DensityMatrixState {
+fn density_state(
+  matrix : DensityMatrix,
+  seed : UInt64?,
+) -> DensityMatrixState raise StateError {
   let dimensions = matrix.dim()
   let doubled = dimensions.copy()
   for dimension in dimensions {
     doubled.push(dimension)
   }
-  let tensor_shape = @internal.Shape::new(doubled)
+  let tensor_shape = state_shape(doubled)
   {
     base: SimulationStateBase::new(seed?),
     matrix,
     tensor_shape,
-    tensor_strides: tensor_shape.strides(),
+    tensor_strides: state_strides(tensor_shape),
   }
 }
 

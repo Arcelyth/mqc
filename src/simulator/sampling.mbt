@@ -87,7 +87,7 @@ fn sample_terminal(
   layout : @states.MeasurementLayout,
   repetitions : Int32,
   random : @random.Rand,
-) -> SamplerResult {
+) -> SamplerResult raise @maths.ShapeError {
   let mut total = 0.0
   for i in 0..<probabilities.length() {
     total += probabilities[i]

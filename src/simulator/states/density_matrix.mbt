@@ -13,33 +13,23 @@
 /// \mathrm{offset}(r,c)=r d+c.
 /// $$
 struct DensityMatrix {
-  shape : @internal.Shape
+  shape : @maths.Shape
   re : Array[Double]
   im : Array[Double]
 }
 
 ///|
 /// Check representable dimensions and entry count before allocating a matrix.
-fn density_size(shape : @internal.Shape) -> Int32 raise StateError {
-  let mut size = 1
-  for i in 0..<shape.length() {
-    let dimension = shape[i]
-    if dimension == 0U {
-      raise InvalidDimension(dimension)
-    }
-    if dimension > (2147483647 / size).reinterpret_as_uint() {
-      raise SizeLimit(2147483647)
-    }
-    size *= dimension.reinterpret_as_int()
-  }
-  if size > 2147483647 / size {
+fn density_size(shape : @maths.Shape) -> Int32 raise StateError {
+  let size = shape.size()
+  if size.to_int64() * size.to_int64() > 2147483647L {
     raise SizeLimit(2147483647)
   }
   size
 }
 
 ///|
-fn empty_density(shape : @internal.Shape) -> DensityMatrix raise StateError {
+fn empty_density(shape : @maths.Shape) -> DensityMatrix raise StateError {
   let size = density_size(shape)
   {
     shape,
@@ -60,7 +50,7 @@ pub fn DensityMatrix::basis(
   dimensions : Array[UInt32],
   index : Int32,
 ) -> DensityMatrix raise StateError {
-  let shape = @internal.Shape::new(dimensions)
+  let shape = state_shape(dimensions)
   let size = density_size(shape)
   if index < 0 || index >= size {
     raise InvalidBasis(index)

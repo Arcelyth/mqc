@@ -4,7 +4,7 @@ struct ExperimentResult {
   /// Display name of the submitted program.
   program_name : String
   /// Ordered input dimensions.
-  shape : @internal.Shape
+  shape : @maths.Shape
   /// Explicitly saved values from a successful experiment.
   outputs : ResultData
   /// Error cause when current experiment failed.

@@ -18,4 +18,4 @@ pub(all) suberror StateError {
 pub extend StateError with Debug::{to_repr}
 
 ///|
-pub using @internal {type ShapeError}
+pub using @maths {type ShapeError}

@@ -35,7 +35,7 @@ fn sample_outcome(
 
 ///|
 fn measurement_digits(
-  shape : @internal.Shape,
+  shape : @maths.Shape,
   targets : Array[Int32],
   outcome : Int32,
 ) -> Array[Int32] {
@@ -47,4 +47,18 @@ fn measurement_digits(
     remaining /= dimension
   }
   digits
+}
+
+///|
+fn state_shape(dimensions : ArrayView[UInt32]) -> @maths.Shape raise StateError {
+  @maths.Shape::new(dimensions) catch {
+    _ => raise SizeLimit(2147483647)
+  }
+}
+
+///|
+fn state_strides(shape : @maths.Shape) -> Array[Int32] raise StateError {
+  shape.strides() catch {
+    _ => raise SizeLimit(2147483647)
+  }
 }

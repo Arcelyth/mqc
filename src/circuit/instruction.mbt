@@ -19,7 +19,7 @@ pub fn[Q : Qid] Instruction::new(
     Gate(gate) => gate.shape()
     Channel(channel) => channel.shape()
     Measure(measurement) => measurement.shape
-    GlobalPhase(_) => @internal.Shape::new([])
+    GlobalPhase(_) => try! @maths.Shape::new([])
     ControlFlow(_) =>
       raise InvalidState("add control flow with a circuit block method")
   }

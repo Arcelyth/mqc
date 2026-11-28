@@ -49,3 +49,14 @@ test "marginal probabilities sum unmeasured wires and preserve requested digit o
   }
   assert_true(invalid is Err(@states.ShapeError::InvalidBasis(2)))
 }
+
+///|
+test "state preparation rejects unrepresentable and empty bases" {
+  let oversized = Ok(@states.StateVector::zero([65536U, 65536U])) catch {
+    error => Err(error)
+  }
+  assert_true(oversized is Err(@states.StateError::SizeLimit(2147483647)))
+  let empty = Ok(@states.StateVector::zero([0U])) catch { error => Err(error) }
+  assert_true(empty is Err(@states.StateError::InvalidBasis(0)))
+  assert_eq(@states.StateVector::zero([]).probabilities(), [1.0])
+}

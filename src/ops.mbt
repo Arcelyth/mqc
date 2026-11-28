@@ -116,7 +116,7 @@ pub fn[Q : @circuit.Qid] swap(
 pub fn[Q : @circuit.Qid] measure(
   targets : Array[Q],
   key~ : String = "m",
-) -> @circuit.Instruction[Q] raise @circuit.CircuitError {
+) -> @circuit.Instruction[Q] raise {
   @circuit.measure(targets, key~)
 }
 

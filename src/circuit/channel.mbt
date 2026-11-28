@@ -8,7 +8,7 @@
 /// $$
 struct Channel {
   label : String
-  shape : @internal.Shape
+  shape : @maths.Shape
   representation : ChannelRepresentation
 }
 
@@ -50,10 +50,11 @@ pub fn Channel::kraus(
       raise InvalidChannel("Kraus matrix entries must be finite")
     }
   }
+  let shape = try! @maths.Shape::new(dimensions)
   check_trace_preserving(operators, size)
   {
     label: name,
-    shape: @internal.Shape::new(dimensions),
+    shape,
     representation: Kraus(
       operators.map(matrix => DenseKernel::{ data: matrix.copy(), size, }),
     ),
@@ -141,7 +142,7 @@ pub fn Channel::amplitude_damp(
 }
 
 ///|
-pub fn Channel::shape(self : Channel) -> @internal.Shape {
+pub fn Channel::shape(self : Channel) -> @maths.Shape {
   self.shape
 }
 
@@ -299,7 +300,8 @@ pub fn Channel::reset(d : UInt32) -> Channel raise CircuitError {
   if d > 2147483647U / d {
     raise SizeLimit(2147483647)
   }
-  let size = d.reinterpret_as_int()
+  let shape = try! @maths.Shape::new([d])
+  let size = shape.size()
   let zero = @maths.Complex::real(0.0)
   let one = @maths.Complex::real(1.0)
   let operators = Array::makei(size, digit => {
@@ -307,9 +309,5 @@ pub fn Channel::reset(d : UInt32) -> Channel raise CircuitError {
     data[digit] = one
     DenseKernel::{ data, size, }
   })
-  {
-    label: "Reset",
-    shape: @internal.Shape::new([d]),
-    representation: Kraus(operators),
-  }
+  { label: "Reset", shape, representation: Kraus(operators), }
 }

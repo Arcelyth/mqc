@@ -1,7 +1,7 @@
 ///|
 struct Program {
   label : String
-  shape : @internal.Shape
+  shape : @maths.Shape
   ops : Array[Instruction[Int32]]
 }
 
@@ -21,7 +21,7 @@ pub fn Program::length(self : Program) -> Int32 {
 }
 
 ///|
-pub fn Program::shape(self : Program) -> @internal.Shape {
+pub fn Program::shape(self : Program) -> @maths.Shape {
   self.shape
 }
 

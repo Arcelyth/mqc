@@ -45,7 +45,7 @@ fn execute_gate(
 fn checked_unitary(
   operation : @circuit.Operation[Int32],
   targets : Array[Int32],
-  shape : @internal.Shape,
+  shape : @maths.Shape,
 ) -> @circuit.Gate raise StateError {
   guard operation.gate() is Some(gate) else {
     raise InvalidGate("unsupported operation: " + operation.name())
@@ -58,9 +58,9 @@ fn checked_unitary(
 ///|
 /// Match each target wire to its dimension in the local gate or channel.
 fn check_target_shape(
-  target_shape : @internal.Shape,
+  target_shape : @maths.Shape,
   targets : Array[Int32],
-  shape : @internal.Shape,
+  shape : @maths.Shape,
 ) -> Unit raise StateError {
   if target_shape.length() != targets.length() {
     raise TargetCount(target_shape.length(), targets.length())
@@ -87,7 +87,7 @@ fn validate_norm(state : StateVector) -> Unit raise StateError {
 ///|
 /// Map local basis indices to offsets in the full state.
 fn local_offsets(
-  shape : @internal.Shape,
+  shape : @maths.Shape,
   strides : Array[Int32],
   targets : Array[Int32],
   local_size : Int32,
@@ -109,7 +109,7 @@ fn local_offsets(
 /// A local block starts where all target digits are zero.
 fn is_local_base(
   base : Int32,
-  shape : @internal.Shape,
+  shape : @maths.Shape,
   strides : Array[Int32],
   targets : Array[Int32],
 ) -> Bool {
@@ -125,7 +125,7 @@ fn is_local_base(
 fn apply_local(
   re : Array[Double],
   im : Array[Double],
-  shape : @internal.Shape,
+  shape : @maths.Shape,
   strides : Array[Int32],
   kernel : &@circuit.LinearKernel,
   targets : Array[Int32],

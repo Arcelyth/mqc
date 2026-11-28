@@ -3,7 +3,6 @@ package "Arcelyth/mqc/simulator"
 
 import {
   "Arcelyth/mqc/circuit",
-  "Arcelyth/mqc/internal",
   "Arcelyth/mqc/maths",
   "Arcelyth/mqc/simulator/result",
   "Arcelyth/mqc/simulator/states",
@@ -101,7 +100,7 @@ pub using @result {type ResultData}
 
 pub using @result {type ResultError}
 
-pub using @internal {type ShapeError}
+pub using @maths {type ShapeError}
 
 pub using @states {type SimulationStateBase}
 

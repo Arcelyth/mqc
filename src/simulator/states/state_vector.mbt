@@ -9,7 +9,7 @@
 /// The real array stores the four amplitudes shown above. The imaginary array contains zeros.
 pub struct StateVector {
   /// Ordered wire dimensions.
-  shape : @internal.Shape
+  shape : @maths.Shape
   /// Real components of the state amplitudes.
   re : Array[Double]
   /// Imaginary components of the state amplitudes.
@@ -17,13 +17,10 @@ pub struct StateVector {
 }
 
 ///|
-pub fn StateVector::zero(dimensions : Array[UInt32]) -> StateVector {
-  let shape = @internal.Shape::new(dimensions)
-  let size = shape.size()
-  let re = Array::make(size, 0.0)
-  // Amplitude of |0> |00> ... is 1.
-  re[0] = 1.0
-  { shape, re, im: Array::make(size, 0.0), }
+pub fn StateVector::zero(
+  dimensions : Array[UInt32],
+) -> StateVector raise StateError {
+  StateVector::basis(dimensions, 0)
 }
 
 ///|
@@ -31,7 +28,7 @@ pub fn StateVector::basis(
   dimensions : Array[UInt32],
   index : Int32,
 ) -> StateVector raise StateError {
-  let shape = @internal.Shape::new(dimensions)
+  let shape = state_shape(dimensions)
   let size = shape.size()
   if index < 0 || index >= size {
     raise InvalidBasis(index)
@@ -50,7 +47,7 @@ pub fn StateVector::from_amplitudes(
   amplitudes : Array[@maths.Complex],
   tolerance~ : Double = 1.0e-10,
 ) -> StateVector raise StateError {
-  let shape = @internal.Shape::new(dimensions)
+  let shape = state_shape(dimensions)
   let size = shape.size()
   if amplitudes.length() != size ||
     tolerance.is_nan() ||

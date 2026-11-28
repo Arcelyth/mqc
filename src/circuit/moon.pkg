@@ -1,6 +1,5 @@
 import {
   "Arcelyth/mqc/maths",
-  "Arcelyth/mqc/internal",
   "Arcelyth/mqc/circuit/kernel",
   "Arcelyth/mqc/circuit/parameter",
   "moonbitlang/core/immut/hashset",

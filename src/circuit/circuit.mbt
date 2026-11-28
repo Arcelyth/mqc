@@ -143,14 +143,16 @@ pub fn[Q : Qid] Circuit::index_of(self : Circuit[Q], qid : Q) -> Int32? {
 
 ///|
 /// Compile the circuit and its global phase to a program.
+/// The register size must fit the basis index range.
 pub fn[Q : Qid] Circuit::compile(
   self : Circuit[Q],
   name~ : String = "circuit",
-) -> Program {
+) -> Program raise @maths.ShapeError {
   let qubits = self.qubits
+  let shape = @maths.Shape::new(qubits.dims())
   {
     label: name,
-    shape: @internal.Shape::new(qubits.dims()),
+    shape,
     ops: self
     .execution_instructions()
     .map(instruction => instruction.map_wires(q => qubits.index(q)))

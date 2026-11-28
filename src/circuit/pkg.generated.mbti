@@ -4,13 +4,12 @@ package "Arcelyth/mqc/circuit"
 import {
   "Arcelyth/mqc/circuit/kernel",
   "Arcelyth/mqc/circuit/parameter",
-  "Arcelyth/mqc/internal",
   "Arcelyth/mqc/maths",
   "moonbitlang/core/debug",
 }
 
 // Values
-pub fn[Q : Qid] measure(Array[Q], key? : String) -> Instruction[Q] raise CircuitError
+pub fn[Q : Qid] measure(Array[Q], key? : String) -> Instruction[Q] raise
 
 // Errors
 #derive(@debug.Debug)
@@ -43,7 +42,7 @@ pub fn Channel::mixture(Array[(Double, Gate)], name? : String, tolerance? : Doub
 pub fn Channel::mixture_terms(Self) -> ArrayView[(Double, Gate)]?
 pub fn Channel::name(Self) -> String
 pub fn Channel::reset(UInt32) -> Self raise CircuitError
-pub fn Channel::shape(Self) -> @internal.Shape
+pub fn Channel::shape(Self) -> @maths.Shape
 pub fn Channel::size(Self) -> Int32
 
 type Circuit[Q]
@@ -54,7 +53,7 @@ pub fn[Q] Circuit::assign_parameters(Self[Q], Map[@parameter.Parameter, @paramet
 pub fn[Q] Circuit::bind(Self[Q], Map[@parameter.Parameter, Double], strict? : Bool) -> Unit raise
 pub fn[Q] Circuit::clbit_index(Self[Q], ClbitId) -> Int32?
 pub fn[Q] Circuit::clbits(Self[Q]) -> Array[ClbitId]
-pub fn[Q : Qid] Circuit::compile(Self[Q], name? : String) -> Program
+pub fn[Q : Qid] Circuit::compile(Self[Q], name? : String) -> Program raise @maths.ShapeError
 pub fn[Q : Qid] Circuit::concat(Self[Q], Self[Q]) -> Self[Q] raise CircuitError
 pub fn[Q] Circuit::copy(Self[Q]) -> Self[Q]
 pub fn[Q : Qid] Circuit::dim(Self[Q]) -> Array[UInt32]
@@ -104,17 +103,17 @@ pub fn[Q] ForLoop::count(Self[Q]) -> Int32
 type Gate
 pub fn Gate::adjoint(Self) -> Self
 pub fn Gate::arity(Self) -> Int32
-pub fn Gate::controlled(Self, control_dimensions? : Array[UInt32], control_values? : Array[UInt32]) -> Self raise CircuitError
-pub fn Gate::diagonal(String, Array[UInt32], Array[@maths.Complex]) -> Self raise CircuitError
+pub fn Gate::controlled(Self, control_dimensions? : Array[UInt32], control_values? : Array[UInt32]) -> Self raise
+pub fn Gate::diagonal(String, Array[UInt32], Array[@maths.Complex]) -> Self raise
 pub fn Gate::dim(Self) -> Array[UInt32]
-pub fn Gate::from_kernel(String, Array[UInt32], &@kernel.UnitaryKernel) -> Self raise CircuitError
+pub fn Gate::from_kernel(String, Array[UInt32], &@kernel.UnitaryKernel) -> Self raise
 pub fn Gate::kernel(Self) -> &@kernel.UnitaryKernel
-pub fn Gate::monomial(String, Array[UInt32], Array[Int32], Array[@maths.Complex]) -> Self raise CircuitError
+pub fn Gate::monomial(String, Array[UInt32], Array[Int32], Array[@maths.Complex]) -> Self raise
 pub fn Gate::name(Self) -> String
-pub fn Gate::shape(Self) -> @internal.Shape
+pub fn Gate::shape(Self) -> @maths.Shape
 pub fn Gate::size(Self) -> Int32
 pub fn Gate::to_repr(Self) -> @debug.Repr
-pub fn Gate::unitary(String, Array[UInt32], Array[@maths.Complex], tolerance? : Double) -> Self raise CircuitError
+pub fn Gate::unitary(String, Array[UInt32], Array[@maths.Complex], tolerance? : Double) -> Self raise
 pub impl @debug.Debug for Gate
 
 type GlobalPhase
@@ -167,7 +166,7 @@ pub fn Program::dim(Self) -> Array[UInt32]
 pub fn Program::instructions(Self, expand_loops? : Bool) -> Iter[Instruction[Int32]]
 pub fn Program::length(Self) -> Int32
 pub fn Program::name(Self) -> String
-pub fn Program::shape(Self) -> @internal.Shape
+pub fn Program::shape(Self) -> @maths.Shape
 
 #alias(Qubit)
 #derive(Compare, Eq, Hash, @debug.Debug)
