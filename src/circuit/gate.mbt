@@ -1,5 +1,5 @@
 ///|
-/// An immutable unitary effect.
+/// An immutable unitary gate.
 struct Gate {
   label : String
   shape : @internal.Shape
@@ -211,34 +211,8 @@ pub fn Gate::controlled(
 }
 
 ///|
-pub impl Effect for Gate with fn name(self) -> String {
-  self.label
-}
-
-///|
-pub impl Effect for Gate with fn dim(self) -> Array[UInt32] {
-  self.shape.to_array()
-}
-
-///|
-pub impl Effect for Gate with fn try_unitary(self) -> Gate? {
-  Some(self)
-}
-
-///|
 pub impl Debug for Gate with fn to_repr(self) {
   Debug::to_repr((self.label, self.shape.to_array()))
-}
-
-///|
-pub extend Gate with Effect::{
-  measurement_key,
-  try_conditional,
-  try_unitary,
-  try_channel,
-  try_decompose,
-  try_adjoint,
-  parameters,
 }
 
 ///|

@@ -7,6 +7,7 @@ using @mqc {
   type Circuit,
   type QubitId,
   type CircuitError,
+  type Instruction,
   type StateVectorSimulator,
 }
 
@@ -17,7 +18,7 @@ fn oracle(
   f1 : Bool,
   input : QubitId,
   target : QubitId,
-) -> Array[@mqc.Operation[QubitId]] raise CircuitError {
+) -> Array[Instruction[QubitId]] raise CircuitError {
   let ops = []
   if f0 {
     ops.push(x(target))
@@ -30,7 +31,7 @@ fn oracle(
 
 ///|
 fn classify(
-  query : (QubitId, QubitId) -> Array[@mqc.Operation[QubitId]] raise CircuitError,
+  query : (QubitId, QubitId) -> Array[Instruction[QubitId]] raise CircuitError,
 ) -> String raise {
   let input = QubitId(0U)
   let target = QubitId(1U)

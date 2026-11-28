@@ -1,4 +1,12 @@
 ///|
+pub(all) enum ControlFlow[Q] {
+  Guarded(&Condition, Operation[Q])
+  IfElse(IfElse[Q])
+  ForLoop(ForLoop[Q])
+  WhileLoop(WhileLoop[Q])
+}
+
+///|
 /// A classical condition and the two instruction sequences it selects between.
 /// The branch bodies capture the circuits as they were when if_else was called.
 struct IfElse[Q] {
@@ -82,4 +90,84 @@ pub fn[Q] WhileLoop::max_iterations(self : WhileLoop[Q]) -> Int32 {
 /// Iterate over one copy of the body in execution order.
 pub fn[Q] WhileLoop::body(self : WhileLoop[Q]) -> Iter[Instruction[Q]] {
   self.body.iter()
+}
+
+///|
+pub fn[Q] ControlFlow::name(self : ControlFlow[Q]) -> String {
+  match self {
+    Guarded(condition, inner) => inner.name() + " when " + condition.name()
+    IfElse(_) => "if_else"
+    ForLoop(_) => "for_loop"
+    WhileLoop(_) => "while_loop"
+  }
+}
+
+///|
+fn[Q, R] ControlFlow::map_wires(
+  self : ControlFlow[Q],
+  map : (Q) -> R,
+) -> ControlFlow[R] {
+  match self {
+    Guarded(condition, inner) => Guarded(condition, inner.map_wires(map))
+    IfElse(branch) =>
+      IfElse({
+        condition: branch.condition,
+        on_true: map_instructions(branch.on_true, map),
+        on_false: map_instructions(branch.on_false, map),
+        names: branch.names,
+        width: branch.width,
+      })
+    ForLoop(block) =>
+      ForLoop({
+        count: block.count,
+        body: map_instructions(block.body, map),
+        names: block.names,
+        width: block.width,
+      })
+    WhileLoop(block) =>
+      WhileLoop({
+        condition: block.condition,
+        max_iterations: block.max_iterations,
+        body: map_instructions(block.body, map),
+        names: block.names,
+        width: block.width,
+      })
+  }
+}
+
+///|
+fn[Q] ControlFlow::assign_parameters(
+  self : ControlFlow[Q],
+  bindings : Map[Parameter, ParamExpr],
+) -> ControlFlow[Q] raise {
+  match self {
+    Guarded(condition, inner) =>
+      Guarded(condition, inner.assign_parameters(bindings))
+    IfElse(branch) => {
+      let on_true = assign_instructions(branch.on_true, bindings)
+      let on_false = assign_instructions(branch.on_false, bindings)
+      let names = instruction_parameter_names(
+        on_true.iter().concat(on_false.iter()),
+      )
+      IfElse({ ..branch, on_true, on_false, names, })
+    }
+    ForLoop(block) => {
+      let body = assign_instructions(block.body, bindings)
+      let names = if block.count > 0 {
+        instruction_parameter_names(body.iter())
+      } else {
+        []
+      }
+      ForLoop({ ..block, body, names, })
+    }
+    WhileLoop(block) => {
+      let body = assign_instructions(block.body, bindings)
+      let names = if block.max_iterations > 0 {
+        instruction_parameter_names(body.iter())
+      } else {
+        []
+      }
+      WhileLoop({ ..block, body, names, })
+    }
+  }
 }

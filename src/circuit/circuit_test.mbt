@@ -21,17 +21,17 @@ test "circuit discovers wires and compiles targets in operation order" {
 
   let keys = []
   for operation in circuit.operations() {
-    keys.push(operation.effect().measurement_key())
+    guard operation.operation() is Measure(measurement) else {
+      fail("expected a measurement")
+    }
+    keys.push(measurement.key())
   }
-  assert_eq(keys, [Some("first"), Some("second"), Some("third")])
+  assert_eq(keys, ["first", "second", "third"])
   let program = circuit.compile()
   assert_eq(program.dim(), [3U, 2U, 2U])
   let targets = []
   for instruction in program.instructions() {
-    guard instruction is Operation(op) else {
-      fail("expected a quantum operation")
-    }
-    targets.push(op.targets())
+    targets.push(instruction.targets())
   }
   assert_eq(targets, [[0, 1], [2, 0], [1]])
 }
@@ -94,10 +94,7 @@ test "concatenation retains idle wires and remapping preserves local target posi
   assert_eq(mapped.dim(), [2U, 2U, 2U])
   let targets = []
   for instruction in mapped.compile().instructions() {
-    guard instruction is Operation(op) else {
-      fail("expected a quantum operation")
-    }
-    targets.push(op.targets())
+    targets.push(instruction.targets())
   }
   assert_eq(targets, [[1], [0]])
   let duplicate = Ok(joined.remap(fn(_) { a })) catch { error => Err(error) }
@@ -143,13 +140,40 @@ test "circuit tracks global phase and captured instructions across concat and bi
   assert_eq(instructions.length(), 3)
   let angles = [0.5, 0.75, 0.75]
   for i, instruction in instructions {
-    guard instruction is Operation(op) && op.gate() is Some(gate) else {
+    guard instruction.gate() is Some(gate) else {
       fail("expected a bound phase operation")
     }
-    assert_eq(op.targets(), [])
+    assert_eq(instruction.targets(), [])
     assert_amplitudes(
       apply_kernel(gate.kernel(), [@maths.Complex::real(1.0)]),
       [@maths.Complex::phase(angles[i])],
     )
+  }
+}
+
+///|
+test "a captured instruction carries its block operands into another circuit" {
+  let idle = @circuit.QubitId(9U)
+  let q = @circuit.QubitId(3U)
+  let bit = @circuit.ClbitId(8U)
+  let body = @circuit.Circuit::new([idle, q], clbits=[bit])
+  let targets = [q]
+  let clbits = [bit]
+  let measurement = @circuit.measure(targets)
+  body.append(
+    @circuit.Instruction::new(measurement.operation(), targets, clbits~),
+  )
+  targets[0] = idle
+  clbits[0] = @circuit.ClbitId(0U)
+
+  let circuit = @circuit.Circuit::new([])
+  circuit.for_loop(2, body)
+  let copy = @circuit.Circuit::from_op(circuit.instructions().collect())
+  assert_eq(copy.qids(), [idle, q])
+  assert_eq(copy.clbits(), [bit])
+  let program = copy.compile()
+  for instruction in program.instructions(expand_loops=true) {
+    assert_eq(instruction.targets(), [1])
+    assert_eq(instruction.clbits(), [bit])
   }
 }

@@ -44,11 +44,13 @@ pub fn SimulationStateBase::record(
 /// error even when another guard would skip the operation.
 fn SimulationStateBase::resolve(
   self : SimulationStateBase,
-  effect : &@circuit.Effect,
-) -> &@circuit.Effect? raise @circuit.CircuitError {
-  guard effect.try_conditional() is Some(guarded) else { return Some(effect) }
-  let inner = self.resolve(guarded.inner)
-  if guarded.condition.evaluate(self.history) {
+  operation : @circuit.Operation[Int32],
+) -> @circuit.Operation[Int32]? raise @circuit.CircuitError {
+  guard operation is ControlFlow(Guarded(condition, child)) else {
+    return Some(operation)
+  }
+  let inner = self.resolve(child)
+  if condition.evaluate(self.history) {
     inner
   } else {
     None
@@ -83,11 +85,9 @@ fn SimulationStateBase::dispatch(
   self : SimulationStateBase,
   instruction : @circuit.Instruction[Int32],
   apply : (@circuit.Instruction[Int32]) -> Unit raise,
-) -> (&@circuit.Effect, Array[Int32])? raise {
-  match instruction {
-    Operation(op) =>
-      self.resolve(op.effect()).map(effect => (effect, op.targets()))
-    ForLoop(block) => {
+) -> @circuit.Operation[Int32]? raise {
+  match instruction.operation() {
+    ControlFlow(ForLoop(block)) => {
       for _ in 0..<block.count() {
         for child in block.body() {
           apply(child)
@@ -95,7 +95,7 @@ fn SimulationStateBase::dispatch(
       }
       None
     }
-    WhileLoop(block) => {
+    ControlFlow(WhileLoop(block)) => {
       let start = self.history.digits.length()
       let mut iterations = 0
       while block.condition().evaluate(self.history) {
@@ -110,7 +110,7 @@ fn SimulationStateBase::dispatch(
       self.history.pad(start, instruction.record_width())
       None
     }
-    IfElse(branch) => {
+    ControlFlow(IfElse(branch)) => {
       let start = self.history.digits.length()
       for child in branch.select(self.history) {
         apply(child)
@@ -118,5 +118,6 @@ fn SimulationStateBase::dispatch(
       self.history.pad(start, instruction.record_width())
       None
     }
+    operation => self.resolve(operation)
   }
 }

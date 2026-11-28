@@ -5,9 +5,9 @@ test "density evolution matches complex pure-state evolution on nonadjacent reve
   let b = @circuit.QuditId::new(2U, 2U)
   let circuit = @circuit.Circuit::new([a, spectator, b])
   circuit.extend_ops([
-    @circuit.Operation::new(@gates.h(), [b]),
-    @circuit.Operation::new(@gates.cnot(), [b, a]),
-    @circuit.Operation::new(@gates.s(), [a]),
+    @circuit.Instruction::new(Gate(@gates.h()), [b]),
+    @circuit.Instruction::new(Gate(@gates.cnot()), [b, a]),
+    @circuit.Instruction::new(Gate(@gates.s()), [a]),
   ])
   let simulator = @simulator.DensityMatrixSimulator::new(seed=7UL)
   let program = circuit.compile()
@@ -41,11 +41,11 @@ test "density partial measurement preserves unmeasured coherence and supports la
   let a = @circuit.QubitId(0U)
   let b = @circuit.QubitId(1U)
   let circuit = @circuit.Circuit::from_op([
-    @circuit.Operation::new(@gates.h(), [a]),
-    @circuit.Operation::new(@gates.h(), [b]),
-    @circuit.Operation::new(@gates.s(), [b]),
+    @circuit.Instruction::new(Gate(@gates.h()), [a]),
+    @circuit.Instruction::new(Gate(@gates.h()), [b]),
+    @circuit.Instruction::new(Gate(@gates.s()), [b]),
     @circuit.measure([a]),
-    @circuit.Operation::new(@gates.x(), [a]),
+    @circuit.Instruction::new(Gate(@gates.x()), [a]),
     @circuit.measure([a]),
   ])
   let simulator = @simulator.DensityMatrixSimulator::new(seed=19UL)
@@ -104,7 +104,7 @@ test "density simulator evolves mixtures without mutating the initial state" {
   )
   let initial = @simulator.DensityMatrixState::from_density(mixed, seed=5UL)
   let circuit = @circuit.Circuit::from_op([
-    @circuit.Operation::new(@gates.h(), [q]),
+    @circuit.Instruction::new(Gate(@gates.h()), [q]),
   ])
   let simulator = @simulator.DensityMatrixSimulator::new(seed=7UL)
   let result = simulator.simulate(circuit.compile(), initial_state=initial).state.density_matrix()
@@ -130,9 +130,9 @@ test "density measurement preserves Bell correlations and requested qudit digit 
     @maths.Complex::real(1.0),
   ])
   circuit.extend_ops([
-    @circuit.Operation::new(@gates.h(), [b]),
-    @circuit.Operation::new(@gates.cnot(), [b, a]),
-    @circuit.Operation::new(shift, [spectator]),
+    @circuit.Instruction::new(Gate(@gates.h()), [b]),
+    @circuit.Instruction::new(Gate(@gates.cnot()), [b, a]),
+    @circuit.Instruction::new(Gate(shift), [spectator]),
     @circuit.measure([spectator, b]),
     @circuit.measure([a, spectator, b]),
   ])
@@ -159,8 +159,10 @@ test "density measurement preserves Bell correlations and requested qudit digit 
 test "amplitude damping transfers one quarter of the excited population to ground" {
   let q = @circuit.QubitId(0U)
   let program = @circuit.Circuit::from_op([
-    @circuit.Operation::new(@gates.x(), [q]),
-    @circuit.Operation::new(@circuit.Channel::amplitude_damp(0.25), [q]),
+    @circuit.Instruction::new(Gate(@gates.x()), [q]),
+    @circuit.Instruction::new(Channel(@circuit.Channel::amplitude_damp(0.25)), [
+      q,
+    ]),
   ]).compile()
   let trial = @simulator.DensityMatrixSimulator::new().simulate(program)
   assert_eq(trial.records.shape(), (1, 1, 0))
@@ -193,9 +195,9 @@ test "a local complex channel preserves the spectator and transforms Bell cohere
     [zero, @maths.Complex::real(0.5), zero, zero],
   ])
   let program = @circuit.Circuit::from_op([
-    @circuit.Operation::new(@gates.h(), [a]),
-    @circuit.Operation::new(@gates.cnot(), [a, b]),
-    @circuit.Operation::new(channel, [b]),
+    @circuit.Instruction::new(Gate(@gates.h()), [a]),
+    @circuit.Instruction::new(Gate(@gates.cnot()), [a, b]),
+    @circuit.Instruction::new(Channel(channel), [b]),
   ]).compile()
   let matrix = @simulator.DensityMatrixSimulator::new().simulate(program).state.density_matrix()
   for row in 0..<4 {

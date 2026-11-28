@@ -6,17 +6,23 @@ pub fn evolve(program : @circuit.Program) -> StateVector raise StateError {
   let state = StateVectorState::new(program.dim(), seed=0UL)
   let mut measuring = false
   for instruction in program.instructions(expand_loops=true) {
-    guard instruction is Operation(op) && op.effect().try_conditional() is None else {
+    let operation = instruction.operation()
+    if operation is ControlFlow(_) {
       raise InvalidCondition("evolve cannot evaluate measurement conditions")
     }
     check_instruction(instruction)
-    if op.effect().measurement_key() is Some(_) {
+    if operation is Measure(_) {
       measuring = true
     } else {
       if measuring {
         raise InvalidState("evolve requires terminal measurements")
       }
-      execute_gate(state.vector, state.strides, op.effect(), op.targets())
+      execute_gate(
+        state.vector,
+        state.strides,
+        operation,
+        instruction.targets(),
+      )
     }
   }
   state.validate()
@@ -24,25 +30,25 @@ pub fn evolve(program : @circuit.Program) -> StateVector raise StateError {
 }
 
 ///|
-/// Check the unitary capability and target shape before applying a gate.
+/// Check the instruction and target shape before applying a gate.
 fn execute_gate(
   state : StateVector,
   strides : Array[Int32],
-  effect : &@circuit.Effect,
+  operation : @circuit.Operation[Int32],
   targets : Array[Int32],
 ) -> Unit raise StateError {
-  let gate = checked_unitary(effect, targets, state.shape)
+  let gate = checked_unitary(operation, targets, state.shape)
   apply_local(state.re, state.im, state.shape, strides, gate.kernel(), targets)
 }
 
 ///|
 fn checked_unitary(
-  effect : &@circuit.Effect,
+  operation : @circuit.Operation[Int32],
   targets : Array[Int32],
   shape : @internal.Shape,
 ) -> @circuit.Gate raise StateError {
-  guard effect.try_unitary() is Some(gate) else {
-    raise InvalidGate("unsupported effect: " + effect.name())
+  guard operation.gate() is Some(gate) else {
+    raise InvalidGate("unsupported operation: " + operation.name())
   }
 
   check_target_shape(gate.shape(), targets, shape)

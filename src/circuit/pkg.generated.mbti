@@ -10,7 +10,7 @@ import {
 }
 
 // Values
-pub fn[Q : Qid] measure(Array[Q], key? : String) -> Operation[Q] raise CircuitError
+pub fn[Q : Qid] measure(Array[Q], key? : String) -> Instruction[Q] raise CircuitError
 
 // Errors
 #derive(@debug.Debug)
@@ -39,25 +39,17 @@ pub fn Channel::dim(Self) -> Array[UInt32]
 pub fn Channel::kernels(Self) -> Iter[&@kernel.LinearKernel]
 pub fn Channel::kraus(String, Array[UInt32], Array[Array[@maths.Complex]]) -> Self raise CircuitError
 pub fn Channel::kraus_operators(Self) -> Iter[ArrayView[@maths.Complex]]
-pub fn Channel::measurement_key(Self) -> String?
 pub fn Channel::mixture(Array[(Double, Gate)], name? : String, tolerance? : Double) -> Self raise CircuitError
 pub fn Channel::mixture_terms(Self) -> ArrayView[(Double, Gate)]?
 pub fn Channel::name(Self) -> String
-pub fn Channel::parameters(Self) -> Array[String]
 pub fn Channel::reset(UInt32) -> Self raise CircuitError
 pub fn Channel::shape(Self) -> @internal.Shape
 pub fn Channel::size(Self) -> Int32
-pub fn Channel::try_adjoint(Self) -> &Effect? raise CircuitError
-pub fn Channel::try_channel(Self) -> Self?
-pub fn Channel::try_conditional(Self) -> ConditionalEffect?
-pub fn Channel::try_decompose(Self) -> Program? raise CircuitError
-pub fn Channel::try_unitary(Self) -> Gate?
-pub impl Effect for Channel
 
 type Circuit[Q]
 pub fn[Q] Circuit::add_clbit(Self[Q], ClbitId) -> Unit raise CircuitError
 pub fn[Q : Qid] Circuit::adjoint(Self[Q]) -> Self[Q] raise CircuitError
-pub fn[Q : Qid] Circuit::append(Self[Q], Operation[Q]) -> Unit raise CircuitError
+pub fn[Q : Qid] Circuit::append(Self[Q], Instruction[Q]) -> Unit raise CircuitError
 pub fn[Q] Circuit::assign_parameters(Self[Q], Map[@parameter.Parameter, @parameter.ParamExpr], strict? : Bool) -> Unit raise
 pub fn[Q] Circuit::bind(Self[Q], Map[@parameter.Parameter, Double], strict? : Bool) -> Unit raise
 pub fn[Q] Circuit::clbit_index(Self[Q], ClbitId) -> Int32?
@@ -66,9 +58,9 @@ pub fn[Q : Qid] Circuit::compile(Self[Q], name? : String) -> Program
 pub fn[Q : Qid] Circuit::concat(Self[Q], Self[Q]) -> Self[Q] raise CircuitError
 pub fn[Q] Circuit::copy(Self[Q]) -> Self[Q]
 pub fn[Q : Qid] Circuit::dim(Self[Q]) -> Array[UInt32]
-pub fn[Q : Qid] Circuit::extend_ops(Self[Q], Array[Operation[Q]]) -> Unit raise CircuitError
+pub fn[Q : Qid] Circuit::extend_ops(Self[Q], Array[Instruction[Q]]) -> Unit raise CircuitError
 pub fn[Q : Qid] Circuit::for_loop(Self[Q], Int32, Self[Q]) -> Unit raise CircuitError
-pub fn[Q : Qid] Circuit::from_op(Array[Operation[Q]]) -> Self[Q] raise CircuitError
+pub fn[Q : Qid] Circuit::from_op(Array[Instruction[Q]]) -> Self[Q] raise CircuitError
 pub fn[Q] Circuit::get_parameter(Self[Q], String) -> @parameter.Parameter?
 pub fn[Q] Circuit::global_phase(Self[Q]) -> @parameter.ParamExpr
 pub fn[Q : Qid] Circuit::if_else(Self[Q], &Condition, Self[Q], Self[Q]) -> Unit raise CircuitError
@@ -76,7 +68,7 @@ pub fn[Q : Qid] Circuit::index_of(Self[Q], Q) -> Int32?
 pub fn[Q] Circuit::instructions(Self[Q]) -> Iter[Instruction[Q]]
 pub fn[Q] Circuit::length(Self[Q]) -> Int32
 pub fn[Q : Qid] Circuit::new(Array[Q], clbits? : Array[ClbitId]) -> Self[Q] raise CircuitError
-pub fn[Q] Circuit::operations(Self[Q]) -> Iter[Operation[Q]]
+pub fn[Q] Circuit::operations(Self[Q]) -> Iter[Instruction[Q]]
 pub fn[Q : Qid + Show] Circuit::output(Self[Q], &Logger) -> Unit
 pub fn[Q] Circuit::parameters(Self[Q]) -> Array[@parameter.Parameter]
 pub fn[Q] Circuit::qids(Self[Q]) -> Array[Q]
@@ -97,21 +89,13 @@ pub fn ClbitId::to_string(Self) -> String
 pub impl Id for ClbitId
 pub impl Show for ClbitId
 
-pub struct ConditionalEffect {
-  inner : &Effect
-  condition : &Condition
+pub(all) enum ControlFlow[Q] {
+  Guarded(&Condition, Operation[Q])
+  IfElse(IfElse[Q])
+  ForLoop(ForLoop[Q])
+  WhileLoop(WhileLoop[Q])
 }
-pub fn ConditionalEffect::arity(Self) -> Int32
-pub fn ConditionalEffect::dim(Self) -> Array[UInt32]
-pub fn ConditionalEffect::measurement_key(Self) -> String?
-pub fn ConditionalEffect::name(Self) -> String
-pub fn ConditionalEffect::parameters(Self) -> Array[String]
-pub fn ConditionalEffect::try_adjoint(Self) -> &Effect? raise CircuitError
-pub fn ConditionalEffect::try_channel(Self) -> Channel?
-pub fn ConditionalEffect::try_conditional(Self) -> Self?
-pub fn ConditionalEffect::try_decompose(Self) -> Program? raise CircuitError
-pub fn ConditionalEffect::try_unitary(Self) -> Gate?
-pub impl Effect for ConditionalEffect
+pub fn[Q] ControlFlow::name(Self[Q]) -> String
 
 type ForLoop[Q]
 pub fn[Q] ForLoop::body(Self[Q]) -> Iter[Instruction[Q]]
@@ -125,21 +109,16 @@ pub fn Gate::diagonal(String, Array[UInt32], Array[@maths.Complex]) -> Self rais
 pub fn Gate::dim(Self) -> Array[UInt32]
 pub fn Gate::from_kernel(String, Array[UInt32], &@kernel.UnitaryKernel) -> Self raise CircuitError
 pub fn Gate::kernel(Self) -> &@kernel.UnitaryKernel
-pub fn Gate::measurement_key(Self) -> String?
 pub fn Gate::monomial(String, Array[UInt32], Array[Int32], Array[@maths.Complex]) -> Self raise CircuitError
 pub fn Gate::name(Self) -> String
-pub fn Gate::parameters(Self) -> Array[String]
 pub fn Gate::shape(Self) -> @internal.Shape
 pub fn Gate::size(Self) -> Int32
 pub fn Gate::to_repr(Self) -> @debug.Repr
-pub fn Gate::try_adjoint(Self) -> &Effect? raise CircuitError
-pub fn Gate::try_channel(Self) -> Channel?
-pub fn Gate::try_conditional(Self) -> ConditionalEffect?
-pub fn Gate::try_decompose(Self) -> Program? raise CircuitError
-pub fn Gate::try_unitary(Self) -> Self?
 pub fn Gate::unitary(String, Array[UInt32], Array[@maths.Complex], tolerance? : Double) -> Self raise CircuitError
-pub impl Effect for Gate
 pub impl @debug.Debug for Gate
+
+type GlobalPhase
+pub fn GlobalPhase::gate(Self) -> Gate?
 
 type IfElse[Q]
 pub fn[Q] IfElse::condition(Self[Q]) -> &Condition
@@ -147,14 +126,21 @@ pub fn[Q] IfElse::on_false(Self[Q]) -> Iter[Instruction[Q]]
 pub fn[Q] IfElse::on_true(Self[Q]) -> Iter[Instruction[Q]]
 pub fn[Q] IfElse::select(Self[Q], &MeasurementRecord) -> Iter[Instruction[Q]] raise CircuitError
 
-pub enum Instruction[Q] {
-  Operation(Operation[Q])
-  IfElse(IfElse[Q])
-  ForLoop(ForLoop[Q])
-  WhileLoop(WhileLoop[Q])
-}
+type Instruction[Q]
+pub fn[Q] Instruction::clbits(Self[Q]) -> ReadOnlyArray[ClbitId]
+pub fn[Q] Instruction::gate(Self[Q]) -> Gate?
+pub fn[Q : Qid] Instruction::new(Operation[Q], Array[Q], clbits? : Array[ClbitId]) -> Self[Q] raise CircuitError
+pub fn[Q] Instruction::operation(Self[Q]) -> Operation[Q]
 pub fn[Q] Instruction::parameters(Self[Q]) -> Array[String]
+pub fn[Q] Instruction::qubits(Self[Q]) -> ReadOnlyArray[Q]
 pub fn[Q] Instruction::record_width(Self[Q]) -> Int32
+pub fn[Q] Instruction::targets(Self[Q]) -> Array[Q]
+pub fn[Q : @debug.Debug] Instruction::to_repr(Self[Q]) -> @debug.Repr
+pub fn[Q] Instruction::when(Self[Q], &Condition) -> Self[Q] raise CircuitError
+pub impl[Q : @debug.Debug] @debug.Debug for Instruction[Q]
+
+type Measurement
+pub fn Measurement::key(Self) -> String
 
 pub(all) enum MeasurementCondition {
   Nonzero(String)
@@ -166,14 +152,15 @@ pub fn MeasurementCondition::evaluate(Self, &MeasurementRecord) -> Bool raise Ci
 pub fn MeasurementCondition::name(Self) -> String
 pub impl Condition for MeasurementCondition
 
-type Operation[Q]
-pub fn[Q] Operation::effect(Self[Q]) -> &Effect
+pub(all) enum Operation[Q] {
+  Gate(Gate)
+  Channel(Channel)
+  Measure(Measurement)
+  ControlFlow(ControlFlow[Q])
+  GlobalPhase(GlobalPhase)
+}
 pub fn[Q] Operation::gate(Self[Q]) -> Gate?
-pub fn[Q : Qid] Operation::new(&Effect, Array[Q]) -> Self[Q] raise CircuitError
-pub fn[Q] Operation::targets(Self[Q]) -> Array[Q]
-pub fn[Q : @debug.Debug] Operation::to_repr(Self[Q]) -> @debug.Repr
-pub fn[Q] Operation::when(Self[Q], &Condition) -> Self[Q] raise CircuitError
-pub impl[Q : @debug.Debug] @debug.Debug for Operation[Q]
+pub fn[Q] Operation::name(Self[Q]) -> String
 
 type Program
 pub fn Program::dim(Self) -> Array[UInt32]
@@ -267,21 +254,6 @@ pub using @kernel {trait UnitaryKernel}
 pub(open) trait Condition {
   fn evaluate(Self, &MeasurementRecord) -> Bool raise CircuitError
   fn name(Self) -> String = _
-}
-
-pub(open) trait Effect {
-  fn measurement_key(Self) -> String? = _
-  fn name(Self) -> String
-  fn dim(Self) -> Array[UInt32]
-  fn arity(Self) -> Int32 = _
-  fn try_conditional(Self) -> ConditionalEffect? = _
-  fn try_unitary(Self) -> Gate? = _
-  fn try_channel(Self) -> Channel? = _
-  fn try_decompose(Self) -> Program? raise CircuitError = _
-  fn try_adjoint(Self) -> &Effect? raise CircuitError = _
-  fn parameters(Self) -> Array[String] = _
-  fn parameter_symbols(Self) -> Array[@parameter.Parameter] = _
-  fn assign_parameters(Self, Map[@parameter.Parameter, @parameter.ParamExpr]) -> &Effect raise = _
 }
 
 pub(open) trait Id : Eq + Hash {

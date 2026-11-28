@@ -51,21 +51,23 @@ fn sampling_plan(
   }
 
   for instruction in program.instructions(expand_loops=true) {
-    guard instruction is Operation(op) && op.effect().try_conditional() is None else {
-      terminal = false
-      break
-    }
-    if op.effect().measurement_key() is Some(key) {
-      let wires = op.targets()
-      layout.get_or_init(key, () => []).push((targets.length(), wires.length()))
-      measuring = true
-      for wire in wires {
-        targets.push(wire)
+    match instruction.operation() {
+      Measure(measurement) => {
+        let wires = instruction.qubits()
+        layout
+        .get_or_init(measurement.key(), () => [])
+        .push((targets.length(), wires.length()))
+        measuring = true
+        for wire in wires {
+          targets.push(wire)
+        }
       }
-    } else if measuring ||
-      (sample_channels && op.effect().try_channel() is Some(_)) {
-      terminal = false
-      break
+      Gate(_) | GlobalPhase(_) if !measuring => ()
+      Channel(_) if !measuring && !sample_channels => ()
+      _ => {
+        terminal = false
+        break
+      }
     }
   }
 

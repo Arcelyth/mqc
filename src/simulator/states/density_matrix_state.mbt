@@ -103,16 +103,17 @@ pub fn DensityMatrixState::apply(
 ) -> Unit raise {
   check_instruction(instruction)
   guard self.base.dispatch(instruction, child => self.apply(child))
-    is Some((effect, targets)) else {
+    is Some(operation) else {
     return
   }
-  if effect.measurement_key() is Some(name) {
+  let targets = instruction.targets()
+  if operation is Measure(measurement) {
     self.validate()
-    self.measure(targets, name)
+    self.measure(targets, measurement.key())
     return
   }
   let columns = targets.map(wire => wire + self.matrix.shape.length())
-  if effect.try_channel() is Some(channel) {
+  if operation is Channel(channel) {
     check_target_shape(channel.shape(), targets, self.matrix.shape)
     apply_local(
       self.matrix.re,
@@ -124,7 +125,7 @@ pub fn DensityMatrixState::apply(
     )
     return
   }
-  let gate = checked_unitary(effect, targets, self.matrix.shape)
+  let gate = checked_unitary(operation, targets, self.matrix.shape)
   apply_local(
     self.matrix.re,
     self.matrix.im,

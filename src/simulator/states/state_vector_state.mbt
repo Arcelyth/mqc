@@ -79,16 +79,17 @@ pub fn StateVectorState::apply(
 ) -> Unit raise {
   check_instruction(instruction)
   guard self.base.dispatch(instruction, child => self.apply(child))
-    is Some((effect, targets)) else {
+    is Some(operation) else {
     return
   }
-  if effect.measurement_key() is Some(name) {
+  let targets = instruction.targets()
+  if operation is Measure(measurement) {
     self.validate()
-    self.measure(targets, name)
-  } else if effect.try_channel() is Some(channel) {
+    self.measure(targets, measurement.key())
+  } else if operation is Channel(channel) {
     self.apply_channel(channel, targets)
   } else {
-    execute_gate(self.vector, self.strides, effect, targets)
+    execute_gate(self.vector, self.strides, operation, targets)
   }
 }
 

@@ -91,13 +91,7 @@ fn density_terminal_probabilities(
 ) -> Array[Double] raise {
   let state = DensityMatrixState::new(program.dim(), seed=0UL)
   for instruction in program.instructions(expand_loops=true) {
-    if instruction is Operation(op) && op.effect().measurement_key() is Some(_) {
-      if !op.effect().parameters().is_empty() {
-        raise SimulatorError::InvalidState(
-          "unbound parameters are not supported",
-        )
-      }
-    } else {
+    if !(instruction.operation() is Measure(_)) {
       state.apply(instruction)
     }
   }

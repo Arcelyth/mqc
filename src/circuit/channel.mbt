@@ -268,32 +268,18 @@ fn kernel_matrix(kernel : &LinearKernel) -> Array[@maths.Complex] {
 }
 
 ///|
-pub impl Effect for Channel with fn name(self) -> String {
+pub fn Channel::name(self : Channel) -> String {
   self.label
 }
 
 ///|
-pub impl Effect for Channel with fn dim(self) -> Array[UInt32] {
+pub fn Channel::dim(self : Channel) -> Array[UInt32] {
   self.shape.to_array()
 }
 
 ///|
-pub impl Effect for Channel with fn try_channel(self) -> Channel? {
-  Some(self)
-}
-
-///|
-pub extend Channel with Effect::{
-  name,
-  dim,
-  arity,
-  measurement_key,
-  try_conditional,
-  try_unitary,
-  try_channel,
-  try_decompose,
-  try_adjoint,
-  parameters,
+pub fn Channel::arity(self : Channel) -> Int32 {
+  self.shape.length()
 }
 
 ///|

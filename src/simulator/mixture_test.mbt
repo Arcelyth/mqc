@@ -6,7 +6,7 @@ test "a fixed I/X mixture evolves populations and samples one gate per shot" {
     (0.25, @gates.x()),
   ])
   let circuit = @circuit.Circuit::from_op([
-    @circuit.Operation::new(channel, [q]),
+    @circuit.Instruction::new(Channel(channel), [q]),
   ])
   let density = @simulator.DensityMatrixSimulator::new().simulate(
     circuit.compile(),

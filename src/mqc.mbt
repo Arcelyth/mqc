@@ -2,7 +2,6 @@
 pub using @circuit {
   type CircuitError,
   trait Qid,
-  trait Effect,
   trait Condition,
   trait NoiseModel,
   trait MeasurementRecord,
@@ -14,7 +13,8 @@ pub using @circuit {
   type Gate,
   type Channel,
   type Operation,
-  type ConditionalEffect,
+  type ControlFlow,
+  type ClbitId,
   type Circuit,
   type Program,
   type Instruction,

@@ -1,12 +1,12 @@
 ///|
-/// Errors from building circuits, operations, and effects.
+/// Errors from building circuits and instructions.
 #derive(Debug)
 pub(all) suberror CircuitError {
   /// A wire dimension is below two.
   InvalidDimension(UInt32)
   /// A size budget is invalid or exceeded.
   SizeLimit(Int32)
-  /// Gate data or an effect capability violates its contract.
+  /// Gate data or an operation is invalid.
   InvalidGate(String)
   /// Channel data violates its contract.
   InvalidChannel(String)

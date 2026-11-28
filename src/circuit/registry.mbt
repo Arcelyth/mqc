@@ -51,7 +51,7 @@ pub fn[I : Qid] Registry::merge(
   self : Registry[I],
   other : Registry[I],
 ) -> Registry[I] raise CircuitError {
-  self.with_targets(Iter::singleton(other.items))
+  self.with_targets(Iter::singleton(other.items[:]))
 }
 
 ///|
@@ -60,9 +60,14 @@ fn[I : Id] Registry::union(
   other : Registry[I],
 ) -> Registry[I] {
   guard !self.is_empty() else { return other }
+  self.with_ids(other.items.iter())
+}
+
+///|
+fn[I : Id] Registry::with_ids(self : Registry[I], ids : Iter[I]) -> Registry[I] {
   let mut items = self.items
   let mut indices = self.indices
-  for id in other.items {
+  for id in ids {
     if !indices.contains(id) {
       if items.length() == self.items.length() {
         items = items.copy()
@@ -107,7 +112,7 @@ fn[I : Id] Registry::index(self : Registry[I], qid : I) -> Int32 {
 /// Register each group in order. Error positions are local to each group.
 fn[I : Qid] Registry::with_targets(
   self : Registry[I],
-  groups : Iter[Array[I]],
+  groups : Iter[ArrayView[I]],
 ) -> Registry[I] raise CircuitError {
   let mut items = self.items
   let mut indices = self.indices

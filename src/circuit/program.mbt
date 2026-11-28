@@ -45,8 +45,8 @@ fn expand_counted_loops(
   body : Iter[Instruction[Int32]],
 ) -> Iter[Instruction[Int32]] {
   body.flat_map(instruction => {
-    match instruction {
-      ForLoop(block) =>
+    match instruction.operation {
+      ControlFlow(ForLoop(block)) =>
         Iter::repeat(block)
         .take(block.count)
         .flat_map(b => expand_counted_loops(b.body.iter()))
