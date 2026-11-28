@@ -34,9 +34,9 @@ fn assert_amplitudes(
 test "dense kernel applies complex row order and its adjoint restores input" {
   let s = 1.0 / 2.0.sqrt()
   let gate = @circuit.Gate::unitary("complex", [2U], [
-    @maths.Complex::real(s),
+    @maths.Complex::from_real(s),
     @maths.Complex::new(0.0, s),
-    @maths.Complex::real(s),
+    @maths.Complex::from_real(s),
     @maths.Complex::new(0.0, -s),
   ])
   let input = [@maths.Complex::new(1.0, 1.0), @maths.Complex::new(2.0, -1.0)]
@@ -54,23 +54,23 @@ test "kernel output is independent of mutations to gate constructor inputs" {
   let s = 1.0 / 2.0.sqrt()
   let shape = [2U]
   let matrix = [
-    @maths.Complex::real(s),
-    @maths.Complex::real(s),
-    @maths.Complex::real(s),
-    @maths.Complex::real(-s),
+    @maths.Complex::from_real(s),
+    @maths.Complex::from_real(s),
+    @maths.Complex::from_real(s),
+    @maths.Complex::from_real(-s),
   ]
   let gate = @circuit.Gate::unitary("H", shape, matrix)
   shape[0] = 3U
-  matrix[0] = @maths.Complex::real(99.0)
+  matrix[0] = @maths.Complex::from_real(99.0)
   let exported = gate.dim()
   exported[0] = 4U
 
   assert_amplitudes(
     apply_kernel(gate.kernel(), [
-      @maths.Complex::real(1.0),
-      @maths.Complex::real(0.0),
+      @maths.Complex::from_real(1.0),
+      @maths.Complex::from_real(0.0),
     ]),
-    [@maths.Complex::real(s), @maths.Complex::real(s)],
+    [@maths.Complex::from_real(s), @maths.Complex::from_real(s)],
   )
 }
 
@@ -80,13 +80,13 @@ test "monomial kernel preserves permutation phases, input ownership, and adjoint
   let columns = [2, 0, 1]
   let phases = [
     @maths.Complex::new(0.0, 1.0),
-    @maths.Complex::real(1.0),
-    @maths.Complex::real(-1.0),
+    @maths.Complex::from_real(1.0),
+    @maths.Complex::from_real(-1.0),
   ]
   let gate = @circuit.Gate::monomial("cycle", shape, columns, phases)
   shape[0] = 2U
   columns[0] = 0
-  phases[0] = @maths.Complex::real(0.0)
+  phases[0] = @maths.Complex::from_real(0.0)
 
   let input = [
     @maths.Complex::new(1.0, 2.0),

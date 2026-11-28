@@ -145,8 +145,8 @@ test "circuit tracks global phase and captured instructions across concat and bi
     }
     assert_eq(instruction.targets(), [])
     assert_amplitudes(
-      apply_kernel(gate.kernel(), [@maths.Complex::real(1.0)]),
-      [@maths.Complex::phase(angles[i])],
+      apply_kernel(gate.kernel(), [@maths.Complex::from_real(1.0)]),
+      [@maths.Complex::exp_i(angles[i])],
     )
   }
 }

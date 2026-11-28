@@ -31,10 +31,13 @@ pub impl LinearKernel for MonomialKernel with fn apply(self, args) {
 /// Invert the permutation and conjugate its phases.
 pub impl UnitaryKernel for MonomialKernel with fn adjoint(self) -> &UnitaryKernel {
   let columns = Array::make(self.columns.length(), 0)
-  let phases = Array::make(self.columns.length(), @maths.Complex::real(0.0))
+  let phases = Array::make(
+    self.columns.length(),
+    @maths.Complex::from_real(0.0),
+  )
   for row, col in self.columns {
     columns[col] = row
-    phases[col] = self.phases[row].conjugate()
+    phases[col] = self.phases[row].conj()
   }
   MonomialKernel::{ columns, phases, }
 }

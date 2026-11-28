@@ -81,7 +81,7 @@ test "gates after repeated measurements use the collapsed state in every shot" {
   let last = trial.records.get(0, 0, 1).unwrap()
   assert_eq(trial.records.get(0, 0, 0), Some(1 - last))
   assert_true(
-    (trial.state.statevector().amplitude(last).norm_squared() - 1.0).abs() <
+    (trial.state.statevector().amplitude(last).abs_squared() - 1.0).abs() <
     1.0e-12,
   )
   // Since `evolve` is for fast path, it not support measurement.

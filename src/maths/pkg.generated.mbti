@@ -9,6 +9,18 @@ import {
 
 // Errors
 #derive(Eq, @debug.Debug)
+pub(all) suberror MatrixError {
+  NegativeDimensions(Int32, Int32)
+  DimensionOverflow(Int32, Int32)
+  InvalidLength(Int32, Int32)
+  IncompatibleDimensions(Int32, Int32)
+  RankMismatch(Int32, Int32)
+}
+pub fn MatrixError::equal(Self, Self) -> Bool
+pub fn MatrixError::not_equal(Self, Self) -> Bool
+pub fn MatrixError::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
 pub(all) suberror ShapeError {
   NegativeDimension(Int32, Int32)
   ExtentOverflow(Int32, UInt32)
@@ -46,24 +58,47 @@ pub(all) struct Complex {
   re : Double
   im : Double
 }
+pub fn Complex::abs(Self) -> Double
+pub fn Complex::abs_squared(Self) -> Double
 pub fn Complex::add(Self, Self) -> Self
-pub fn Complex::conjugate(Self) -> Self
+pub fn Complex::conj(Self) -> Self
 pub fn Complex::equal(Self, Self) -> Bool
+pub fn Complex::exp_i(Double) -> Self
+pub fn Complex::from_real(Double) -> Self
 pub fn Complex::is_finite(Self) -> Bool
 pub fn Complex::mul(Self, Self) -> Self
 pub fn Complex::neg(Self) -> Self
 pub fn Complex::new(Double, Double) -> Self
-pub fn Complex::norm_squared(Self) -> Double
 pub fn Complex::not_equal(Self, Self) -> Bool
-pub fn Complex::phase(Double) -> Self
-pub fn Complex::real(Double) -> Self
+pub fn Complex::one() -> Self
 pub fn Complex::scale(Self, Double) -> Self
 pub fn Complex::sub(Self, Self) -> Self
 pub fn Complex::to_repr(Self) -> @debug.Repr
+pub fn Complex::zero() -> Self
 pub impl Add for Complex
 pub impl Mul for Complex
 pub impl Neg for Complex
 pub impl Sub for Complex
+
+#derive(Eq, @debug.Debug)
+pub struct Matrix[T](Tensor[T])
+pub fn Matrix::adjoint(Self[Complex]) -> Self[Complex]
+pub fn[T] Matrix::at(Self[T], Int32, Int32) -> T
+pub fn[T] Matrix::coefficients(Self[T]) -> ArrayView[T]
+pub fn[T] Matrix::cols(Self[T]) -> Int32
+pub fn[T : Eq] Matrix::equal(Self[T], Self[T]) -> Bool
+pub fn[T] Matrix::from_array(Int32, Int32, Array[T]) -> Self[T] raise MatrixError
+pub fn[T] Matrix::from_tensor(Tensor[T]) -> Self[T] raise MatrixError
+pub fn[T] Matrix::generate(Int32, Int32, (Int32, Int32) -> T) -> Self[T] raise MatrixError
+pub fn Matrix::generate_hermitian(Int32, diagonal~ : (Int32) -> Double, lower~ : (Int32, Int32) -> Complex) -> Self[Complex] raise MatrixError
+pub fn[T] Matrix::get(Self[T], Int32, Int32) -> T?
+pub fn Matrix::identity(Int32) -> Self[Complex] raise MatrixError
+pub fn Matrix::matmul(Self[Complex], Self[Complex]) -> Self[Complex] raise MatrixError
+pub fn[T : Eq] Matrix::not_equal(Self[T], Self[T]) -> Bool
+pub fn[T] Matrix::rows(Self[T]) -> Int32
+pub fn[T] Matrix::to_array(Self[T]) -> Array[T]
+pub fn[T : @debug.Debug] Matrix::to_repr(Self[T]) -> @debug.Repr
+pub fn[T] Matrix::to_tensor(Self[T]) -> Tensor[T]
 
 #derive(Eq, @debug.Debug)
 pub struct Shape {
@@ -100,5 +135,6 @@ pub fn[T] Tensor::to_array(Self[T]) -> Array[T]
 pub fn[T : @debug.Debug] Tensor::to_repr(Self[T]) -> @debug.Repr
 
 // Type aliases
+pub type CMat = Matrix[Complex]
 
 // Traits

@@ -14,7 +14,7 @@ test "a fixed I/X mixture evolves populations and samples one gate per shot" {
   let matrix = density.state.density_matrix()
   assert_true((matrix.entry(0, 0).re - 0.75).abs() < 1.0e-12)
   assert_true((matrix.entry(1, 1).re - 0.25).abs() < 1.0e-12)
-  assert_eq(matrix.entry(0, 1), @maths.Complex::real(0.0))
+  assert_eq(matrix.entry(0, 1), @maths.Complex::from_real(0.0))
   circuit.append(@circuit.measure([q]))
   let records = @simulator.StateVectorSimulator::new(seed=53UL).run(
       circuit.compile(),

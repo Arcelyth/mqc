@@ -8,12 +8,12 @@ test "marginal probabilities sum unmeasured wires and preserve requested digit o
   //   P(0) = 0.25 + 0.00 + 0.25 = 0.5
   //   P(1) = 0.00 + 0.25 + 0.25 = 0.5
   let state = @states.StateVector::from_amplitudes([2U, 3U], [
-    @maths.Complex::real(0.5),
-    @maths.Complex::real(0.0),
-    @maths.Complex::real(0.5),
-    @maths.Complex::real(0.0),
+    @maths.Complex::from_real(0.5),
+    @maths.Complex::from_real(0.0),
+    @maths.Complex::from_real(0.5),
+    @maths.Complex::from_real(0.0),
     @maths.Complex::new(0.0, 0.5),
-    @maths.Complex::real(0.5),
+    @maths.Complex::from_real(0.5),
   ])
   assert_eq(state.marginal_probabilities([0]), [0.5, 0.5])
 

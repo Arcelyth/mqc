@@ -16,7 +16,7 @@ pub using @kernel {
 /// Only exact zeros are considered, preserving all nonzero entries.
 fn matrix_kernel(data : Array[@maths.Complex], size : Int32) -> &UnitaryKernel {
   let columns = Array::make(size, -1)
-  let phases = Array::make(size, @maths.Complex::real(0.0))
+  let phases = Array::make(size, @maths.Complex::from_real(0.0))
   for row in 0..<size {
     for col in 0..<size {
       let value = data[row * size + col]

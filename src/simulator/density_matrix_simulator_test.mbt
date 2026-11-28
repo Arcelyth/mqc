@@ -18,7 +18,7 @@ test "density evolution matches complex pure-state evolution on nonadjacent reve
   for row in 0..<matrix.size() {
     for column in 0..<matrix.size() {
       let error = matrix.entry(row, column) - expected.entry(row, column)
-      assert_true(error.norm_squared() < 1.0e-24)
+      assert_true(error.abs_squared() < 1.0e-24)
     }
   }
   assert_true((matrix.entry(0, 7).im + 0.5).abs() < 1.0e-12)
@@ -33,7 +33,7 @@ test "density evolution matches complex pure-state evolution on nonadjacent reve
   )
   assert_eq(snapshots.length(), 3)
   assert_true((snapshots[0].entry(0, 1).re - 0.5).abs() < 1.0e-12)
-  assert_eq(snapshots[0].entry(0, 7), @maths.Complex::real(0.0))
+  assert_eq(snapshots[0].entry(0, 7), @maths.Complex::from_real(0.0))
 }
 
 ///|
@@ -75,17 +75,17 @@ test "density partial measurement preserves unmeasured coherence and supports la
     for column in 0..<4 {
       let expected = if row / 2 == outcome && column / 2 == outcome {
         if row == column {
-          @maths.Complex::real(0.5)
+          @maths.Complex::from_real(0.5)
         } else if row < column {
           @maths.Complex::new(0.0, -0.5)
         } else {
           @maths.Complex::new(0.0, 0.5)
         }
       } else {
-        @maths.Complex::real(0.0)
+        @maths.Complex::from_real(0.0)
       }
       assert_true(
-        (matrix.entry(row, column) - expected).norm_squared() < 1.0e-24,
+        (matrix.entry(row, column) - expected).abs_squared() < 1.0e-24,
       )
     }
   }
@@ -125,9 +125,9 @@ test "density measurement preserves Bell correlations and requested qudit digit 
   let b = @circuit.QuditId::new(2U, 2U)
   let circuit = @circuit.Circuit::new([a, spectator, b])
   let shift = @circuit.Gate::monomial("shift", [3U], [2, 0, 1], [
-    @maths.Complex::real(1.0),
-    @maths.Complex::real(1.0),
-    @maths.Complex::real(1.0),
+    @maths.Complex::from_real(1.0),
+    @maths.Complex::from_real(1.0),
+    @maths.Complex::from_real(1.0),
   ])
   circuit.extend_ops([
     @circuit.Instruction::new(Gate(@gates.h()), [b]),
@@ -177,7 +177,7 @@ test "amplitude damping transfers one quarter of the excited population to groun
         0.75
       }
       assert_true(
-        (matrix.entry(row, col) - @maths.Complex::real(expected)).norm_squared() <
+        (matrix.entry(row, col) - @maths.Complex::from_real(expected)).abs_squared() <
         1.0e-24,
       )
     }
@@ -188,11 +188,11 @@ test "amplitude damping transfers one quarter of the excited population to groun
 test "a local complex channel preserves the spectator and transforms Bell coherence" {
   let a = @circuit.QubitId(0U)
   let b = @circuit.QubitId(1U)
-  let zero = @maths.Complex::real(0.0)
+  let zero = @maths.Complex::from_real(0.0)
   let phase = @maths.Complex::new(0.0, 0.75.sqrt())
   let channel = @circuit.Channel::kraus("damp and phase", [2U], [
-    [@maths.Complex::real(1.0), zero, zero, phase],
-    [zero, @maths.Complex::real(0.5), zero, zero],
+    [@maths.Complex::from_real(1.0), zero, zero, phase],
+    [zero, @maths.Complex::from_real(0.5), zero, zero],
   ])
   let program = @circuit.Circuit::from_op([
     @circuit.Instruction::new(Gate(@gates.h()), [a]),
@@ -203,14 +203,14 @@ test "a local complex channel preserves the spectator and transforms Bell cohere
   for row in 0..<4 {
     for col in 0..<4 {
       let expected = match (row, col) {
-        (0, 0) => @maths.Complex::real(0.5)
-        (2, 2) => @maths.Complex::real(0.125)
-        (3, 3) => @maths.Complex::real(0.375)
-        (0, 3) => phase.conjugate().scale(0.5)
+        (0, 0) => @maths.Complex::from_real(0.5)
+        (2, 2) => @maths.Complex::from_real(0.125)
+        (3, 3) => @maths.Complex::from_real(0.375)
+        (0, 3) => phase.conj().scale(0.5)
         (3, 0) => phase.scale(0.5)
         _ => zero
       }
-      assert_true((matrix.entry(row, col) - expected).norm_squared() < 1.0e-24)
+      assert_true((matrix.entry(row, col) - expected).abs_squared() < 1.0e-24)
     }
   }
 }

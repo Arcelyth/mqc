@@ -30,7 +30,7 @@ pub impl LinearKernel for DenseKernel with fn apply(self, args) {
 ///|
 pub impl UnitaryKernel for DenseKernel with fn adjoint(self) -> &UnitaryKernel {
   let data = Array::makei(self.data.length(), fn(i) {
-    self.data[i % self.size * self.size + i / self.size].conjugate()
+    self.data[i % self.size * self.size + i / self.size].conj()
   })
   DenseKernel::{ data, size: self.size, }
 }

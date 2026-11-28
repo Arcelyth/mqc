@@ -1,7 +1,7 @@
 ///|
 /// Wrap a real gate coefficient as a complex number.
 fn real(value : Double) -> @maths.Complex {
-  @maths.Complex::real(value)
+  @maths.Complex::from_real(value)
 }
 
 ///|
@@ -87,7 +87,7 @@ pub fn t() -> @circuit.Gate {
     real(1.0),
     real(0.0),
     real(0.0),
-    @maths.Complex::phase(@math.PI / 4.0),
+    @maths.Complex::exp_i(@math.PI / 4.0),
   ])
 }
 
@@ -137,10 +137,10 @@ pub fn ry(angle : Double) -> @circuit.Gate raise {
 pub fn rz(angle : Double) -> @circuit.Gate raise {
   check_angle(angle)
   @circuit.Gate::unitary("Rz", [2U], [
-    @maths.Complex::phase(-angle / 2.0),
+    @maths.Complex::exp_i(-angle / 2.0),
     real(0.0),
     real(0.0),
-    @maths.Complex::phase(angle / 2.0),
+    @maths.Complex::exp_i(angle / 2.0),
   ])
 }
 
@@ -160,7 +160,7 @@ pub fn phase(angle : Double) -> @circuit.Gate raise {
     real(1.0),
     real(0.0),
     real(0.0),
-    @maths.Complex::phase(angle),
+    @maths.Complex::exp_i(angle),
   ])
 }
 

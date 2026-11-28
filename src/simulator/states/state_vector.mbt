@@ -62,7 +62,7 @@ pub fn StateVector::from_amplitudes(
     if !amp.is_finite() {
       raise InvalidState("amplitudes must be finite")
     }
-    let term = amp.norm_squared() - correction
+    let term = amp.abs_squared() - correction
     let next = norm + term
     correction = next - norm - term
     norm = next

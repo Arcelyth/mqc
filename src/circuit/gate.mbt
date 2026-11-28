@@ -102,7 +102,7 @@ pub fn Gate::monomial(
     }
     seen[col] = true
     let phase = phases[row]
-    if !phase.is_finite() || (phase.norm_squared() - 1.0).abs() > 1.0e-10 {
+    if !phase.is_finite() || (phase.abs_squared() - 1.0).abs() > 1.0e-10 {
       raise InvalidGate("phases must have unit magnitude")
     }
   }

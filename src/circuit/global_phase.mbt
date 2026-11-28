@@ -13,7 +13,7 @@ fn GlobalPhase::new(angle : ParamExpr) -> GlobalPhase {
       shape: try! @maths.Shape::new([]),
       kernel_value: MonomialKernel::{
         columns: [0],
-        phases: [@maths.Complex::phase(value)],
+        phases: [@maths.Complex::exp_i(value)],
       },
     })
   { angle, gate, }

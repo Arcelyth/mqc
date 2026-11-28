@@ -129,15 +129,15 @@ pub fn Channel::amplitude_damp(
   if !(probability >= 0.0 && probability <= 1.0) {
     raise InvalidChannel("damping probability must be in [0, 1]")
   }
-  let zero = @maths.Complex::real(0.0)
+  let zero = @maths.Complex::from_real(0.0)
   Channel::kraus("AmplitudeDamping", [2U], [
     [
-      @maths.Complex::real(1.0),
+      @maths.Complex::from_real(1.0),
       zero,
       zero,
-      @maths.Complex::real((1.0 - probability).sqrt()),
+      @maths.Complex::from_real((1.0 - probability).sqrt()),
     ],
-    [zero, @maths.Complex::real(probability.sqrt()), zero, zero],
+    [zero, @maths.Complex::from_real(probability.sqrt()), zero, zero],
   ])
 }
 
@@ -247,7 +247,7 @@ pub fn Channel::mixture_terms(self : Channel) -> ArrayView[(Double, Gate)]? {
 /// Only explicit matrix export needs this expansion.
 fn kernel_matrix(kernel : &LinearKernel) -> Array[@maths.Complex] {
   let size = kernel.size()
-  let matrix = Array::make(size * size, @maths.Complex::real(0.0))
+  let matrix = Array::make(size * size, @maths.Complex::from_real(0.0))
   let basis = Array::make(size, 0.0)
   let zeros = Array::make(size, 0.0)
   let re = Array::make(size, 0.0)
@@ -302,8 +302,8 @@ pub fn Channel::reset(d : UInt32) -> Channel raise CircuitError {
   }
   let shape = try! @maths.Shape::new([d])
   let size = shape.size()
-  let zero = @maths.Complex::real(0.0)
-  let one = @maths.Complex::real(1.0)
+  let zero = @maths.Complex::from_real(0.0)
+  let one = @maths.Complex::from_real(1.0)
   let operators = Array::makei(size, digit => {
     let data = Array::make(size * size, zero)
     data[digit] = one
