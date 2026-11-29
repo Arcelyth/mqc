@@ -12,17 +12,17 @@ moon add Arcelyth/mqc
 A simple example:
 ```moonbit
 ///|
-using @mqc {h, measure, type Circuit, type QubitId, type StateVectorSimulator}
+using @mqc {h, measure, type Circuit, type Qubit, type StateVectorSimulator}
 
 ///|
 fn main raise {
-  let qubit = QubitId(0UL)
+  let qubit = Qubit(0)
   let circuit = Circuit::from_op([h(qubit), measure([qubit], key="m")])
   println("Circuit:")
   println(circuit)
 
   let simulator = StateVectorSimulator::new()
-  let result = simulator.run(circuit.compile(), repetitions=20)
+  let result = simulator.run(circuit, repetitions=20)
   println("Results:")
   println(result)
 }
@@ -31,12 +31,13 @@ fn main raise {
 output: 
 ```text
 Circuit:
-0: ───H───M("m")───
+0: ───h───M("m")───
 Results:
-01010000010101010011
+m=01100101011011111010
 ```
 
-See more examples [here](./examples).
+See more examples [here](https://github.com/Arcelyth/mqc/tree/main/examples).
+See document [here](https://mooncakes.io/docs/Arcelyth/mqc).
 
 ## LICENSE
 [MIT](./LICENSE)
