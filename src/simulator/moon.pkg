@@ -9,4 +9,5 @@ import {
 
 import {
   "Arcelyth/mqc/gates",
+  "Arcelyth/mqc/qinfo",
 } for "test"

@@ -111,21 +111,23 @@ pub fn StateVectorState::apply(
 /// $$
 pub fn StateVectorState::apply_channel(
   self : StateVectorState,
-  channel : @circuit.Channel,
+  channel : @qinfo.Channel,
   targets : Array[Int32],
 ) -> Unit raise StateError {
   let state = self.vector
   check_target_shape(channel.shape(), targets, state.shape)
+  let wires = targets.rev()
   if channel.mixture_terms() is Some(terms) {
     let weights = terms.iter().map(term => term.0).collect()
     let index = sample_outcome(weights, self.base.draw())
+    let matrix = terms[index].1
     apply_local(
       state.re,
       state.im,
       state.shape,
       self.strides,
-      terms[index].1.kernel(),
-      targets,
+      @kernel.DenseKernel::{ data: matrix.coefficients(), size: matrix.rows(), },
+      wires,
     )
     return
   }
@@ -141,7 +143,7 @@ pub fn StateVectorState::apply_channel(
       state.shape,
       self.strides,
       kernel,
-      targets,
+      wires,
     )
     weights.push(scratch.norm_squared())
   }
@@ -152,7 +154,7 @@ pub fn StateVectorState::apply_channel(
     state.shape,
     self.strides,
     kernels[outcome],
-    targets,
+    wires,
   )
   let norm = weights[outcome].sqrt()
   for i in 0..<state.re.length() {

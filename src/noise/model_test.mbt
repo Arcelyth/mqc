@@ -2,7 +2,7 @@
 /// An X gate on the target (position 1) also flips its neighbor (position 2).
 /// The positions come from the order passed to Circuit::new.
 struct FlipNeighbor {
-  channel : @circuit.Channel
+  channel : @qinfo.Channel
 }
 
 ///|

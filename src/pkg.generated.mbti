@@ -7,6 +7,7 @@ import {
   "Arcelyth/mqc/gates",
   "Arcelyth/mqc/maths",
   "Arcelyth/mqc/noise",
+  "Arcelyth/mqc/qinfo",
   "Arcelyth/mqc/simulator",
   "Arcelyth/mqc/simulator/result",
   "Arcelyth/mqc/simulator/states",
@@ -29,7 +30,7 @@ pub fn[Q : @circuit.Qid] measure(Array[Q], key? : String) -> @circuit.Instructio
 
 pub fn[Q : @circuit.Qid] phase(Double, Q) -> @circuit.Instruction[Q] raise
 
-pub fn[Q : @circuit.Qid] reset(Q) -> @circuit.Instruction[Q] raise @circuit.CircuitError
+pub fn[Q : @circuit.Qid] reset(Q) -> @circuit.Instruction[Q] raise
 
 pub fn[Q : @circuit.Qid] rx(Double, Q) -> @circuit.Instruction[Q] raise
 
@@ -54,6 +55,7 @@ pub fn[Q : @circuit.Qid] z(Q) -> @circuit.Instruction[Q] raise @circuit.CircuitE
 #derive(@debug.Debug)
 pub(all) suberror QError {
   Circuit(@circuit.CircuitError)
+  Channel(@qinfo.ChannelError)
   Gate(@gates.GateError)
   Noise(@noise.NoiseError)
   Shape(@maths.ShapeError)
@@ -68,7 +70,9 @@ pub fn QError::to_repr(Self) -> @debug.Repr
 // Types and methods
 
 // Type aliases
-pub using @circuit {type Channel}
+pub using @qinfo {type Channel}
+
+pub using @qinfo {type ChannelError}
 
 pub using @circuit {type Circuit}
 

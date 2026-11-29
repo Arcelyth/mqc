@@ -5,9 +5,9 @@
 /// $$
 /// \mathcal{E}(\rho) = (1-p)\rho + p X\rho X.
 /// $$
-pub fn bit_flip(p : Double) -> @circuit.Channel raise @circuit.CircuitError {
-  @circuit.Channel::mixture(
-    [(1.0 - p, @gates.i()), (p, @gates.x())],
+pub fn bit_flip(p : Double) -> @qinfo.Channel raise {
+  @qinfo.Channel::mixture(
+    [(1.0 - p, @gates.i().matrix()), (p, @gates.x().matrix())],
     name="BitFlip",
   )
 }
@@ -19,9 +19,9 @@ pub fn bit_flip(p : Double) -> @circuit.Channel raise @circuit.CircuitError {
 /// $$
 /// \mathcal{E}(\rho) = (1-p)\rho + p Z\rho Z.
 /// $$
-pub fn phase_flip(p : Double) -> @circuit.Channel raise @circuit.CircuitError {
-  @circuit.Channel::mixture(
-    [(1.0 - p, @gates.i()), (p, @gates.z())],
+pub fn phase_flip(p : Double) -> @qinfo.Channel raise {
+  @qinfo.Channel::mixture(
+    [(1.0 - p, @gates.i().matrix()), (p, @gates.z().matrix())],
     name="PhaseFlip",
   )
 }
@@ -34,19 +34,19 @@ pub fn phase_flip(p : Double) -> @circuit.Channel raise @circuit.CircuitError {
 /// $$
 /// \mathcal{E}(\rho) = (1-p)\rho + \frac{p}{3}(X\rho X + Y\rho Y + Z\rho Z).
 /// $$
-pub fn depolarize(p : Double) -> @circuit.Channel raise {
+pub fn depolarize(p : Double) -> @qinfo.Channel raise {
   if !(p >= 0.0 && p <= 1.0) {
     raise NoiseError::InvalidChannel(
       "depolarizing probability must be in [0, 1]",
     )
   }
   let weight = p / 3.0
-  @circuit.Channel::mixture(
+  @qinfo.Channel::mixture(
     [
-      (1.0 - p, @gates.i()),
-      (weight, @gates.x()),
-      (weight, @gates.y()),
-      (weight, @gates.z()),
+      (1.0 - p, @gates.i().matrix()),
+      (weight, @gates.x().matrix()),
+      (weight, @gates.y().matrix()),
+      (weight, @gates.z().matrix()),
     ],
     name="Depolarize",
   )

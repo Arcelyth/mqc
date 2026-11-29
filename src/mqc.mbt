@@ -11,7 +11,6 @@ pub using @circuit {
   type QubitId,
   type QuditId,
   type Gate,
-  type Channel,
   type Operation,
   type ControlFlow,
   type ClbitId,
@@ -22,6 +21,9 @@ pub using @circuit {
   type ForLoop,
   type WhileLoop,
 }
+
+///|
+pub using @qinfo {type Channel, type ChannelError}
 
 ///|
 pub using @gates {type GateError}

@@ -1,5 +1,5 @@
 ///|
-priv struct KrausMap(@circuit.Channel)
+priv struct KrausMap(Channel)
 
 ///|
 /// Return the channel's linear action on a row-major square matrix block.
@@ -8,12 +8,12 @@ priv struct KrausMap(@circuit.Channel)
 /// $$
 /// \mathcal E(B)=\sum_k K_k B K_k^\dagger,\qquad B\in\mathbb C^{d\times d}.
 /// $$
-pub fn kraus_map(channel : @circuit.Channel) -> &@circuit.LinearKernel {
+pub fn kraus_map(channel : Channel) -> &@kernel.LinearKernel {
   KrausMap(channel)
 }
 
 ///|
-impl @circuit.LinearKernel for KrausMap with fn size(self) {
+impl @kernel.LinearKernel for KrausMap with fn size(self) {
   let d = self.0.size()
   d * d
 }
@@ -22,7 +22,7 @@ impl @circuit.LinearKernel for KrausMap with fn size(self) {
 /// Sum K ρ K† over the channel's Kraus operators. Every term reads the
 /// same input block. Store ρ K† by column so K can act on each column
 /// using the channel's existing matrix-vector kernel.
-impl @circuit.LinearKernel for KrausMap with fn apply(self, args) {
+impl @kernel.LinearKernel for KrausMap with fn apply(self, args) {
   let d = self.0.size()
   let right_re = Array::make(d * d, 0.0)
   let right_im = Array::make(d * d, 0.0)

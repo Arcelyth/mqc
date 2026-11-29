@@ -4,6 +4,7 @@ package "Arcelyth/mqc/simulator/states"
 import {
   "Arcelyth/mqc/circuit",
   "Arcelyth/mqc/maths",
+  "Arcelyth/mqc/qinfo",
   "moonbitlang/core/debug",
 }
 
@@ -82,7 +83,7 @@ pub fn StateVector::zero(Array[UInt32]) -> Self raise StateError
 
 type StateVectorState
 pub fn StateVectorState::apply(Self, @circuit.Instruction[Int32]) -> Unit raise
-pub fn StateVectorState::apply_channel(Self, @circuit.Channel, Array[Int32]) -> Unit raise StateError
+pub fn StateVectorState::apply_channel(Self, @qinfo.Channel, Array[Int32]) -> Unit raise StateError
 pub fn StateVectorState::copy(Self) -> Self
 pub fn StateVectorState::dim(Self) -> Array[UInt32]
 pub fn StateVectorState::from_state(StateVector, seed? : UInt64) -> Self raise StateError

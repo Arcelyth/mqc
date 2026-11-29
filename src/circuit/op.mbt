@@ -2,7 +2,7 @@
 /// The operation stored in an instruction. The instruction carries its operands.
 pub(all) enum Operation[Q] {
   Gate(Gate)
-  Channel(Channel)
+  Channel(@qinfo.Channel)
   Measure(Measurement)
   ControlFlow(ControlFlow[Q])
   GlobalPhase(GlobalPhase)

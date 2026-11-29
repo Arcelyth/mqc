@@ -22,14 +22,14 @@ fn matrix_kernel(data : Array[@maths.Complex], size : Int32) -> &UnitaryKernel {
       let value = data[row * size + col]
       if value.re != 0.0 || value.im != 0.0 {
         if columns[row] >= 0 {
-          return DenseKernel::{ data, size, }
+          return DenseKernel::{ data: data[:], size, }
         }
         columns[row] = col
         phases[row] = value
       }
     }
     if columns[row] < 0 {
-      return DenseKernel::{ data, size, }
+      return DenseKernel::{ data: data[:], size, }
     }
   }
   MonomialKernel::{ columns, phases, }

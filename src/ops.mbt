@@ -123,10 +123,8 @@ pub fn[Q : @circuit.Qid] measure(
 ///|
 /// Reset the target qubit or qudit to its ground state.
 /// The wire can be used again by later operations in the same circuit.
-pub fn[Q : @circuit.Qid] reset(
-  target : Q,
-) -> @circuit.Instruction[Q] raise @circuit.CircuitError {
-  @circuit.Instruction::new(Channel(@circuit.Channel::reset(target.dim())), [
+pub fn[Q : @circuit.Qid] reset(target : Q) -> @circuit.Instruction[Q] raise {
+  @circuit.Instruction::new(Channel(@qinfo.Channel::reset(target.dim())), [
     target,
   ])
 }

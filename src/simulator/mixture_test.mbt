@@ -1,9 +1,9 @@
 ///|
 test "a fixed I/X mixture evolves populations and samples one gate per shot" {
   let q = @circuit.QubitId(0U)
-  let channel = @circuit.Channel::mixture([
-    (0.75, @gates.i()),
-    (0.25, @gates.x()),
+  let channel = @qinfo.Channel::mixture([
+    (0.75, @gates.i().matrix()),
+    (0.25, @gates.x().matrix()),
   ])
   let circuit = @circuit.Circuit::from_op([
     @circuit.Instruction::new(Channel(channel), [q]),
@@ -26,4 +26,35 @@ test "a fixed I/X mixture evolves populations and samples one gate per shot" {
     flips += bit
   }
   assert_true((flips - 256).abs() < 64)
+}
+
+///|
+test "channel matrices address the first target as the least significant bit" {
+  let low = @circuit.QubitId(0U)
+  let high = @circuit.QubitId(1U)
+  let idle = @circuit.QubitId(2U)
+  let flip_low = @maths.Matrix::generate(4, 4, (row, col) => {
+    if row == (col ^ 1) {
+      @maths.Complex::one()
+    } else {
+      @maths.Complex::zero()
+    }
+  })
+  let samplers : Array[&@simulator.Sampler] = [
+    @simulator.StateVectorSimulator::new(),
+    @simulator.DensityMatrixSimulator::new(),
+  ]
+  for
+    channel in [
+      @qinfo.Channel::kraus([flip_low]),
+      @qinfo.Channel::mixture([(1.0, flip_low)]),
+    ] {
+    let circuit = @circuit.Circuit::new([high, idle, low])
+    circuit.append(@circuit.Instruction::new(Channel(channel), [low, high]))
+    circuit.append(@circuit.measure([low, high, idle]))
+    let program = circuit.compile()
+    for sampler in samplers {
+      assert_eq(sampler.run(program).records.to_array(), [1, 0, 0])
+    }
+  }
 }

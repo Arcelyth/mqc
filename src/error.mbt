@@ -4,6 +4,7 @@
 #derive(Debug)
 pub(all) suberror QError {
   Circuit(@circuit.CircuitError)
+  Channel(@qinfo.ChannelError)
   Gate(@gates.GateError)
   Noise(@noise.NoiseError)
   Shape(@simulator.ShapeError)
@@ -18,6 +19,7 @@ pub fn QError::from_error(error : Error) -> QError {
   match error {
     QError::_ as cause => cause
     @circuit.CircuitError::_ as cause => Circuit(cause)
+    @qinfo.ChannelError::_ as cause => Channel(cause)
     @gates.GateError::_ as cause => Gate(cause)
     @noise.NoiseError::_ as cause => Noise(cause)
     @simulator.ShapeError::_ as cause => Shape(cause)

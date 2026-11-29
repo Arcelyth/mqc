@@ -160,9 +160,7 @@ test "amplitude damping transfers one quarter of the excited population to groun
   let q = @circuit.QubitId(0U)
   let program = @circuit.Circuit::from_op([
     @circuit.Instruction::new(Gate(@gates.x()), [q]),
-    @circuit.Instruction::new(Channel(@circuit.Channel::amplitude_damp(0.25)), [
-      q,
-    ]),
+    @circuit.Instruction::new(Channel(@qinfo.Channel::amplitude_damp(0.25)), [q]),
   ]).compile()
   let trial = @simulator.DensityMatrixSimulator::new().simulate(program)
   assert_eq(trial.records.shape(), (1, 1, 0))
@@ -190,10 +188,18 @@ test "a local complex channel preserves the spectator and transforms Bell cohere
   let b = @circuit.QubitId(1U)
   let zero = @maths.Complex::from_real(0.0)
   let phase = @maths.Complex::new(0.0, 0.75.sqrt())
-  let channel = @circuit.Channel::kraus("damp and phase", [2U], [
-    [@maths.Complex::from_real(1.0), zero, zero, phase],
-    [zero, @maths.Complex::from_real(0.5), zero, zero],
-  ])
+  let channel = @qinfo.Channel::kraus(
+    [
+      @maths.Matrix::from_array(2, 2, [@maths.Complex::one(), zero, zero, phase]),
+      @maths.Matrix::from_array(2, 2, [
+        zero,
+        @maths.Complex::from_real(0.5),
+        zero,
+        zero,
+      ]),
+    ],
+    name="damp and phase",
+  )
   let program = @circuit.Circuit::from_op([
     @circuit.Instruction::new(Gate(@gates.h()), [a]),
     @circuit.Instruction::new(Gate(@gates.cnot()), [a, b]),

@@ -218,6 +218,36 @@ pub fn Gate::controlled(
 }
 
 ///|
+/// Export the unitary matrix.
+pub fn Gate::matrix(self : Gate) -> @maths.CMat raise @maths.MatrixError {
+  let size = self.size()
+  let entries = size.to_int64() * size.to_int64()
+  if entries > 2147483647L {
+    raise @maths.MatrixError::DimensionOverflow(size, size)
+  }
+  let matrix = Array::make(entries.to_int(), @maths.Complex::zero())
+  let input_re = Array::make(size, 0.0)
+  let input_im = Array::make(size, 0.0)
+  let re = Array::make(size, 0.0)
+  let im = Array::make(size, 0.0)
+  let kernel = self.kernel()
+  for column in 0..<size {
+    input_re[column] = 1.0
+    LinearKernel::apply(kernel, {
+      input_re: input_re[:],
+      input_im: input_im[:],
+      output_re: re.mut_view(),
+      output_im: im.mut_view(),
+    })
+    for row in 0..<size {
+      matrix[row * size + column] = @maths.Complex::new(re[row], im[row])
+    }
+    input_re[column] = 0.0
+  }
+  @maths.Matrix::from_array(size, size, matrix)
+}
+
+///|
 pub impl Debug for Gate with fn to_repr(self) {
   Debug::to_repr((self.label, self.shape.to_array()))
 }

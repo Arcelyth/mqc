@@ -1,5 +1,6 @@
 import {
   "Arcelyth/mqc/circuit",
+  "Arcelyth/mqc/circuit/kernel",
   "Arcelyth/mqc/qinfo",
   "Arcelyth/mqc/maths",
   "moonbitlang/core/quickcheck/splitmix",

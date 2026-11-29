@@ -2,16 +2,46 @@
 package "Arcelyth/mqc/qinfo"
 
 import {
-  "Arcelyth/mqc/circuit",
   "Arcelyth/mqc/circuit/kernel",
+  "Arcelyth/mqc/maths",
+  "moonbitlang/core/debug",
 }
 
 // Values
-pub fn kraus_map(@circuit.Channel) -> &@kernel.LinearKernel
+pub fn kraus_map(Channel) -> &@kernel.LinearKernel
 
 // Errors
+#derive(@debug.Debug)
+pub(all) suberror ChannelError {
+  EmptyOperators
+  InvalidOperatorDimension(Int32, Int32)
+  OperatorShapeMismatch(Int32, Int32, Int32, Int32)
+  InputShapeMismatch(Int32, Int32, Int32)
+  NonFiniteCoefficient(Int32, Int32, Int32)
+  IncompleteKraus(Int32, Int32, Double)
+  InvalidTolerance(Double)
+  InvalidProbability(Int32, Double)
+  ProbabilitySum(Double)
+  MixtureWidthMismatch(Int32, Int32, Int32)
+  NonFiniteGate(Int32)
+}
+pub fn ChannelError::to_repr(Self) -> @debug.Repr
 
 // Types and methods
+type Channel
+pub fn Channel::amplitude_damp(Double) -> Self raise ChannelError
+pub fn Channel::apply(Self, @maths.Matrix[@maths.Complex]) -> @maths.Matrix[@maths.Complex] raise ChannelError
+pub fn Channel::arity(Self) -> Int32
+pub fn Channel::dim(Self) -> Array[UInt32]
+pub fn Channel::kernels(Self) -> Iter[&@kernel.LinearKernel]
+pub fn Channel::kraus(ArrayView[@maths.Matrix[@maths.Complex]], name? : String, tolerance? : Double) -> Self raise ChannelError
+pub fn Channel::kraus_operators(Self) -> Iter[@maths.Matrix[@maths.Complex]]
+pub fn Channel::mixture(ArrayView[(Double, @maths.Matrix[@maths.Complex])], name? : String, tolerance? : Double) -> Self raise ChannelError
+pub fn Channel::mixture_terms(Self) -> ArrayView[(Double, @maths.Matrix[@maths.Complex])]?
+pub fn Channel::name(Self) -> String
+pub fn Channel::reset(UInt32) -> Self raise
+pub fn Channel::shape(Self) -> @maths.Shape
+pub fn Channel::size(Self) -> Int32
 
 // Type aliases
 

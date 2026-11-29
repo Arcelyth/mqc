@@ -22,7 +22,7 @@ pub impl LinearKernel for ControlledKernel
 pub impl UnitaryKernel for ControlledKernel
 
 pub(all) struct DenseKernel {
-  data : Array[@maths.Complex]
+  data : ArrayView[@maths.Complex]
   size : Int32
 }
 pub fn DenseKernel::adjoint(Self) -> &UnitaryKernel

@@ -115,19 +115,21 @@ pub fn DensityMatrixState::apply(
     self.measure(targets, measurement.key())
     return
   }
-  let columns = targets.map(wire => wire + self.matrix.shape.length())
   if operation is Channel(channel) {
     check_target_shape(channel.shape(), targets, self.matrix.shape)
+    let wires = targets.rev()
+    let columns = wires.map(wire => wire + self.matrix.shape.length())
     apply_local(
       self.matrix.re,
       self.matrix.im,
       self.tensor_shape,
       self.tensor_strides,
       @qinfo.kraus_map(channel),
-      targets + columns,
+      wires + columns,
     )
     return
   }
+  let columns = targets.map(wire => wire + self.matrix.shape.length())
   let gate = checked_unitary(operation, targets, self.matrix.shape)
   apply_local(
     self.matrix.re,
