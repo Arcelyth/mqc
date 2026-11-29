@@ -5,7 +5,7 @@ test "when skips or applies a gate using the latest measurement" {
   let flip = @circuit.Instruction::new(Gate(@gate.StandardGate::X), [target]).when(
     @circuit.MeasurementCondition::Nonzero("control"),
   )
-  let program = @circuit.Circuit::from_op([
+  let circuit = @circuit.Circuit::from_op([
     @circuit.measure([control], key="control"),
     flip,
     @circuit.measure([target], key="before"),
@@ -13,13 +13,12 @@ test "when skips or applies a gate using the latest measurement" {
     @circuit.measure([control], key="control"),
     flip,
     @circuit.measure([target], key="after"),
-  ]).compile()
-  let samplers : Array[&@simulator.Sampler] = [
-    @simulator.StateVectorSimulator::new(),
-    @simulator.DensityMatrixSimulator::new(),
-  ]
+  ])
+  let statevector = @simulator.StateVectorSimulator::new()
+  let density_matrix = @simulator.DensityMatrixSimulator::new()
+  let samplers = [c => statevector.run(c), c => density_matrix.run(c)]
   for sampler in samplers {
-    assert_eq(sampler.run(program).records.to_array(), [0, 0, 1, 1])
+    assert_eq(sampler(circuit).records.to_array(), [0, 0, 1, 1])
   }
 }
 
@@ -29,16 +28,15 @@ test "a later guard still reads its key after an earlier guard is false" {
   let flip = @circuit.Instruction::new(Gate(@gate.StandardGate::X), [q])
     .when(@circuit.MeasurementCondition::Nonzero("zero"))
     .when(@circuit.MeasurementCondition::Nonzero("missing"))
-  let program = @circuit.Circuit::from_op([
+  let circuit = @circuit.Circuit::from_op([
     @circuit.measure([q], key="zero"),
     flip,
-  ]).compile()
-  let samplers : Array[&@simulator.Sampler] = [
-    @simulator.StateVectorSimulator::new(),
-    @simulator.DensityMatrixSimulator::new(),
-  ]
+  ])
+  let statevector = @simulator.StateVectorSimulator::new()
+  let density_matrix = @simulator.DensityMatrixSimulator::new()
+  let samplers = [c => statevector.run(c), c => density_matrix.run(c)]
   for sampler in samplers {
-    let result = Ok(sampler.run(program)) catch { error => Err(error) }
+    let result = Ok(sampler(circuit)) catch { error => Err(error) }
     assert_true(
       result
       is Err(

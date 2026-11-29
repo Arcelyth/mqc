@@ -10,10 +10,9 @@ test "density evolution matches complex pure-state evolution on nonadjacent reve
     @circuit.Instruction::new(Gate(@gate.StandardGate::S), [a]),
   ])
   let simulator = @simulator.DensityMatrixSimulator::new(seed=7UL)
-  let program = circuit.compile()
-  let trial = simulator.simulate(program)
+  let trial = simulator.simulate(circuit)
   let matrix = trial.state.density_matrix()
-  let pure = @simulator.StateVectorSimulator::new(seed=7UL).simulate(program).state.statevector()
+  let pure = @simulator.StateVectorSimulator::new(seed=7UL).simulate(circuit).state.statevector()
   let expected = @simulator.DensityMatrix::from_state(pure)
   for row in 0..<matrix.size() {
     for column in 0..<matrix.size() {
@@ -27,7 +26,7 @@ test "density evolution matches complex pure-state evolution on nonadjacent reve
   // An earlier snapshot must not change when the simulator executes later gates.
   let snapshots : Array[@simulator.DensityMatrix] = []
   ignore(
-    simulator.simulate_steps(program, step => {
+    simulator.simulate_steps(circuit, step => {
       snapshots.push(step.state.density_matrix())
     }),
   )
@@ -50,12 +49,11 @@ test "density partial measurement preserves unmeasured coherence and supports la
   ])
   let simulator = @simulator.DensityMatrixSimulator::new(seed=19UL)
   let same_seed = @simulator.DensityMatrixSimulator::new(seed=19UL)
-  let program = circuit.compile()
-  let samples = simulator.run(program, repetitions=64)
+  let samples = simulator.run(circuit, repetitions=64)
   assert_eq(samples.records.shape(), (64, 1, 2))
   assert_eq(
     samples.records.to_array(),
-    same_seed.run(program, repetitions=64).records.to_array(),
+    same_seed.run(circuit, repetitions=64).records.to_array(),
   )
   let mut zeros = 0
   for shot in 0..<64 {
@@ -68,7 +66,7 @@ test "density partial measurement preserves unmeasured coherence and supports la
   }
   assert_true(zeros > 0 && zeros < 64)
 
-  let trial = simulator.simulate(program)
+  let trial = simulator.simulate(circuit)
   let outcome = trial.records.get(0, 0, 1).unwrap()
   let matrix = trial.state.density_matrix()
   for row in 0..<4 {
@@ -89,7 +87,7 @@ test "density partial measurement preserves unmeasured coherence and supports la
       )
     }
   }
-  assert_eq(simulator.run(program, repetitions=0).records.shape(), (0, 1, 2))
+  assert_eq(simulator.run(circuit, repetitions=0).records.shape(), (0, 1, 2))
 }
 
 ///|
@@ -107,12 +105,12 @@ test "density simulator evolves mixtures without mutating the initial state" {
     @circuit.Instruction::new(Gate(@gate.StandardGate::H), [q]),
   ])
   let simulator = @simulator.DensityMatrixSimulator::new(seed=7UL)
-  let result = simulator.simulate(circuit.compile(), initial_state=initial).state.density_matrix()
+  let result = simulator.simulate(circuit, initial_state=initial).state.density_matrix()
   assert_true((result.entry(0, 1).re + 0.25).abs() < 1.0e-12)
   assert_true((result.purity() - 0.625).abs() < 1.0e-12)
   assert_eq(initial.density_matrix().probabilities(), [0.25, 0.75])
   let wrong = @simulator.DensityMatrixState::new([3U])
-  let mismatch = Ok(simulator.simulate(circuit.compile(), initial_state=wrong)) catch {
+  let mismatch = Ok(simulator.simulate(circuit, initial_state=wrong)) catch {
     error => Err(error)
   }
   assert_true(mismatch is Err(@simulator.SimulatorError::RegisterMismatch))
@@ -137,7 +135,7 @@ test "density measurement preserves Bell correlations and requested qudit digit 
     @circuit.measure([a, spectator, b]),
   ])
   let simulator = @simulator.DensityMatrixSimulator::new(seed=11UL)
-  let samples = simulator.run(circuit.compile(), repetitions=32)
+  let samples = simulator.run(circuit, repetitions=32)
   assert_eq(samples.records.shape(), (32, 1, 5))
 
   let mut zeros = 0
@@ -158,11 +156,11 @@ test "density measurement preserves Bell correlations and requested qudit digit 
 ///|
 test "amplitude damping transfers one quarter of the excited population to ground" {
   let q = @circuit.QubitId(0U)
-  let program = @circuit.Circuit::from_op([
+  let circuit = @circuit.Circuit::from_op([
     @circuit.Instruction::new(Gate(@gate.StandardGate::X), [q]),
     @circuit.Instruction::new(Channel(@qinfo.Channel::amplitude_damp(0.25)), [q]),
-  ]).compile()
-  let trial = @simulator.DensityMatrixSimulator::new().simulate(program)
+  ])
+  let trial = @simulator.DensityMatrixSimulator::new().simulate(circuit)
   assert_eq(trial.records.shape(), (1, 1, 0))
   let matrix = trial.state.density_matrix()
   for row in 0..<2 {
@@ -200,12 +198,12 @@ test "a local complex channel preserves the spectator and transforms Bell cohere
     ],
     name="damp and phase",
   )
-  let program = @circuit.Circuit::from_op([
+  let circuit = @circuit.Circuit::from_op([
     @circuit.Instruction::new(Gate(@gate.StandardGate::H), [a]),
     @circuit.Instruction::new(Gate(@gate.StandardGate::CX), [a, b]),
     @circuit.Instruction::new(Channel(channel), [b]),
-  ]).compile()
-  let matrix = @simulator.DensityMatrixSimulator::new().simulate(program).state.density_matrix()
+  ])
+  let matrix = @simulator.DensityMatrixSimulator::new().simulate(circuit).state.density_matrix()
   for row in 0..<4 {
     for col in 0..<4 {
       let expected = match (row, col) {

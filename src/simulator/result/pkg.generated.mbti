@@ -3,6 +3,7 @@ package "Arcelyth/mqc/simulator/result"
 
 import {
   "Arcelyth/mqc/circuit",
+  "Arcelyth/mqc/maths",
   "Arcelyth/mqc/simulator/states",
   "moonbitlang/core/debug",
   "moonbitlang/core/immut/hashmap",
@@ -39,11 +40,11 @@ pub fn ExecutionStatus::not_equal(Self, Self) -> Bool
 pub fn ExecutionStatus::to_repr(Self) -> @debug.Repr
 
 type ExperimentResult
-pub fn ExperimentResult::completed(@circuit.Program, ResultData) -> Self
+pub fn[Q : @circuit.Qid] ExperimentResult::completed(@circuit.Circuit[Q], ResultData, name? : String) -> Self raise @maths.ShapeError
 pub fn ExperimentResult::data(Self) -> ResultData
 pub fn ExperimentResult::dim(Self) -> Array[UInt32]
 pub fn ExperimentResult::error(Self) -> Error?
-pub fn ExperimentResult::failed(@circuit.Program, Error) -> Self
+pub fn[Q : @circuit.Qid] ExperimentResult::failed(@circuit.Circuit[Q], Error, name? : String) -> Self raise @maths.ShapeError
 pub fn ExperimentResult::is_completed(Self) -> Bool
 pub fn ExperimentResult::name(Self) -> String
 pub fn ExperimentResult::status(Self) -> ExecutionStatus

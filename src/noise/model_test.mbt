@@ -35,17 +35,13 @@ test "noise on another wire follows a guarded gate inside a counted loop" {
     channel: @noise.bit_flip(1.0),
   })
   let simulator = @simulator.StateVectorSimulator::new(seed=3UL)
-  // The compiled circuit still contains one loop with the noise inside its body.
-  assert_eq(noisy.compile().length(), 1)
+  // The indexed circuit still contains one loop with the noise inside its body.
+  assert_eq(noisy.indexed_instructions().length(), 1)
   // Each iteration records [control, target, neighbor]. The first reads control
   // as 0 and skips both flips. The X at the end sets control to 1, so the
   // second iteration flips the target and, in the noisy circuit, its neighbor.
-  assert_eq(simulator.run(noisy.compile()).records.to_array(), [
-    0, 0, 0, 1, 1, 1,
-  ])
-  assert_eq(simulator.run(circuit.compile()).records.to_array(), [
-    0, 0, 0, 1, 1, 0,
-  ])
+  assert_eq(simulator.run(noisy).records.to_array(), [0, 0, 0, 1, 1, 1])
+  assert_eq(simulator.run(circuit).records.to_array(), [0, 0, 0, 1, 1, 0])
 }
 
 ///|
@@ -57,7 +53,7 @@ test "per-target noise applies the channel to each target of a gate" {
     @circuit.measure([a, b]),
   ])
   let model = @noise.PerTargetNoise::new(@noise.bit_flip(1.0))
-  let noisy = circuit.with_noise(model).compile()
+  let noisy = circuit.with_noise(model)
   // CNOT leaves 00 unchanged. The two ones come from applying the bit-flip
   // channel once to each wire after CNOT.
   assert_eq(

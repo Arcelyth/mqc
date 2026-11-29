@@ -14,7 +14,6 @@ pub using @circuit {
   type ControlFlow,
   type ClbitId,
   type Circuit,
-  type Program,
   type Instruction,
   type IfElse,
   type ForLoop,

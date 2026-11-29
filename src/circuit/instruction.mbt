@@ -1,6 +1,6 @@
 ///|
 /// A circuit instruction pairs an operation with its ordered operands.
-/// Quantum operands are logical wires in a circuit and wire indices in a program.
+/// Quantum operands are logical wires or circuit-local wire indices.
 struct Instruction[Q] {
   operation : Operation[Q]
   qubits : ReadOnlyArray[Q]
@@ -206,6 +206,22 @@ fn[Q : Qid] Instruction::draw_column(
   for wire, row in rows {
     row.write_string(symbols.get_or_default(wire, "").pad_end(width + 3, '─'))
   }
+}
+
+///|
+/// Yield each counted loop iteration in execution order.
+pub fn expand_counted_loops(
+  body : Iter[Instruction[Int32]],
+) -> Iter[Instruction[Int32]] {
+  body.flat_map(instruction => {
+    match instruction.operation {
+      ControlFlow(ForLoop(block)) =>
+        Iter::repeat(block)
+        .take(block.count)
+        .flat_map(b => expand_counted_loops(b.body.iter()))
+      _ => Iter::singleton(instruction)
+    }
+  })
 }
 
 ///|

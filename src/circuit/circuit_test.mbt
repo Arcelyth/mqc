@@ -27,10 +27,8 @@ test "circuit discovers wires and compiles targets in operation order" {
     keys.push(measurement.key())
   }
   assert_eq(keys, ["first", "second", "third"])
-  let program = circuit.compile()
-  assert_eq(program.dim(), [3U, 2U, 2U])
   let targets = []
-  for instruction in program.instructions() {
+  for instruction in circuit.indexed_instructions() {
     targets.push(instruction.targets())
   }
   assert_eq(targets, [[0, 1], [2, 0], [1]])
@@ -66,7 +64,9 @@ test "appending preserves captured loop bodies and existing iterators" {
   body.append(measurement)
   assert_eq(instructions.collect().length(), 1)
   assert_eq(
-    circuit.compile().instructions(expand_loops=true).collect().length(),
+    @circuit.expand_counted_loops(circuit.indexed_instructions().iter())
+    .collect()
+    .length(),
     2,
   )
 }
@@ -93,7 +93,7 @@ test "concatenation retains idle wires and remapping preserves local target posi
   assert_eq(calls, 3)
   assert_eq(mapped.dim(), [2U, 2U, 2U])
   let targets = []
-  for instruction in mapped.compile().instructions() {
+  for instruction in mapped.indexed_instructions() {
     targets.push(instruction.targets())
   }
   assert_eq(targets, [[1], [0]])
@@ -136,7 +136,9 @@ test "circuit tracks global phase and captured instructions across concat and bi
   assert_eq(circuit.global_phase().value(), 0.5)
   assert_eq(circuit.parameters(), [])
   assert_eq(original.parameters(), [theta])
-  let instructions = circuit.compile().instructions(expand_loops=true).collect()
+  let instructions = @circuit.expand_counted_loops(
+    circuit.indexed_instructions().iter(),
+  ).collect()
   assert_eq(instructions.length(), 3)
   let angles = [0.5, 0.75, 0.75]
   for i, instruction in instructions {
@@ -171,8 +173,10 @@ test "a captured instruction carries its block operands into another circuit" {
   let copy = @circuit.Circuit::from_op(circuit.instructions().collect())
   assert_eq(copy.qids(), [idle, q])
   assert_eq(copy.clbits(), [bit])
-  let program = copy.compile()
-  for instruction in program.instructions(expand_loops=true) {
+  for
+    instruction in @circuit.expand_counted_loops(
+      copy.indexed_instructions().iter(),
+    ) {
     assert_eq(instruction.targets(), [1])
     assert_eq(instruction.clbits(), [bit])
   }

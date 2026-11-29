@@ -24,10 +24,10 @@ pub fn SimulatorError::to_repr(Self) -> @debug.Repr
 type DensityMatrixSimulator
 pub fn DensityMatrixSimulator::name(Self) -> String
 pub fn DensityMatrixSimulator::new(seed? : UInt64) -> Self
-pub fn DensityMatrixSimulator::run(Self, @circuit.Program, repetitions? : Int32) -> SamplerResult raise
-pub fn DensityMatrixSimulator::simulate(Self, @circuit.Program, initial_state? : @states.DensityMatrixState) -> TrialResult[@states.DensityMatrixState] raise
-pub fn DensityMatrixSimulator::simulate_batch(Self, Array[@circuit.Program]) -> Array[Result[TrialResult[@states.DensityMatrixState], Error]]
-pub fn DensityMatrixSimulator::simulate_steps(Self, @circuit.Program, (StepResult[@states.DensityMatrixState]) -> Unit raise, initial_state? : @states.DensityMatrixState) -> TrialResult[@states.DensityMatrixState] raise
+pub fn[Q : @circuit.Qid] DensityMatrixSimulator::run(Self, @circuit.Circuit[Q], repetitions? : Int32) -> SamplerResult raise
+pub fn[Q : @circuit.Qid] DensityMatrixSimulator::simulate(Self, @circuit.Circuit[Q], initial_state? : @states.DensityMatrixState) -> TrialResult[@states.DensityMatrixState] raise
+pub fn[Q : @circuit.Qid] DensityMatrixSimulator::simulate_batch(Self, Array[@circuit.Circuit[Q]]) -> Array[Result[TrialResult[@states.DensityMatrixState], Error]]
+pub fn[Q : @circuit.Qid] DensityMatrixSimulator::simulate_steps(Self, @circuit.Circuit[Q], (StepResult[@states.DensityMatrixState]) -> Unit raise, initial_state? : @states.DensityMatrixState) -> TrialResult[@states.DensityMatrixState] raise
 pub fn DensityMatrixSimulator::simulator(Self) -> Simulator[@states.DensityMatrixState]
 pub impl Sampler for DensityMatrixSimulator
 
@@ -44,14 +44,10 @@ pub fn MeasurementRecords::to_array(Self) -> Array[Int32]
 pub fn MeasurementRecords::to_string(Self) -> String
 pub impl Show for MeasurementRecords
 
-type ParamBinding
-pub fn ParamBinding::empty() -> Self
-
 pub(all) struct SamplerResult {
-  params : ParamBinding
   records : MeasurementRecords
 }
-pub fn SamplerResult::new(params? : ParamBinding, @maths.Array3[Int32]) -> Self
+pub fn SamplerResult::new(@maths.Array3[Int32]) -> Self
 pub fn SamplerResult::output(Self, &Logger) -> Unit
 pub fn SamplerResult::records_for(Self, String) -> Array[Array[Array[Int32]]]
 pub fn SamplerResult::to_string(Self) -> String
@@ -60,17 +56,17 @@ pub impl Show for SamplerResult
 type Simulator[S]
 pub fn[S] Simulator::name(Self[S]) -> String
 pub fn[S] Simulator::new(String, (Array[UInt32]) -> S raise) -> Self[S]
-pub fn[S : SimulationState] Simulator::simulate(Self[S], @circuit.Program, initial_state? : S) -> TrialResult[S] raise
-pub fn[S : SimulationState] Simulator::simulate_batch(Self[S], Array[@circuit.Program]) -> Array[Result[TrialResult[S], Error]]
-pub fn[S : SimulationState] Simulator::simulate_steps(Self[S], @circuit.Program, (StepResult[S]) -> Unit raise, initial_state? : S) -> TrialResult[S] raise
+pub fn[S : SimulationState, Q : @circuit.Qid] Simulator::simulate(Self[S], @circuit.Circuit[Q], initial_state? : S) -> TrialResult[S] raise
+pub fn[S : SimulationState, Q : @circuit.Qid] Simulator::simulate_batch(Self[S], Array[@circuit.Circuit[Q]]) -> Array[Result[TrialResult[S], Error]]
+pub fn[S : SimulationState, Q : @circuit.Qid] Simulator::simulate_steps(Self[S], @circuit.Circuit[Q], (StepResult[S]) -> Unit raise, initial_state? : S) -> TrialResult[S] raise
 
 type StateVectorSimulator
 pub fn StateVectorSimulator::name(Self) -> String
 pub fn StateVectorSimulator::new(seed? : UInt64) -> Self
-pub fn StateVectorSimulator::run(Self, @circuit.Program, repetitions? : Int32) -> SamplerResult raise
-pub fn StateVectorSimulator::simulate(Self, @circuit.Program, initial_state? : @states.StateVectorState) -> TrialResult[@states.StateVectorState] raise
-pub fn StateVectorSimulator::simulate_batch(Self, Array[@circuit.Program]) -> Array[Result[TrialResult[@states.StateVectorState], Error]]
-pub fn StateVectorSimulator::simulate_steps(Self, @circuit.Program, (StepResult[@states.StateVectorState]) -> Unit raise, initial_state? : @states.StateVectorState) -> TrialResult[@states.StateVectorState] raise
+pub fn[Q : @circuit.Qid] StateVectorSimulator::run(Self, @circuit.Circuit[Q], repetitions? : Int32) -> SamplerResult raise
+pub fn[Q : @circuit.Qid] StateVectorSimulator::simulate(Self, @circuit.Circuit[Q], initial_state? : @states.StateVectorState) -> TrialResult[@states.StateVectorState] raise
+pub fn[Q : @circuit.Qid] StateVectorSimulator::simulate_batch(Self, Array[@circuit.Circuit[Q]]) -> Array[Result[TrialResult[@states.StateVectorState], Error]]
+pub fn[Q : @circuit.Qid] StateVectorSimulator::simulate_steps(Self, @circuit.Circuit[Q], (StepResult[@states.StateVectorState]) -> Unit raise, initial_state? : @states.StateVectorState) -> TrialResult[@states.StateVectorState] raise
 pub fn StateVectorSimulator::simulator(Self) -> Simulator[@states.StateVectorState]
 pub impl Sampler for StateVectorSimulator
 
@@ -81,7 +77,6 @@ pub(all) struct StepResult[S] {
 
 pub(all) struct TrialResult[S] {
   state : S
-  params : ParamBinding
   records : @maths.Array3[Int32]
 }
 
@@ -114,7 +109,7 @@ pub using @result {trait ResultValue}
 
 // Traits
 pub(open) trait Sampler {
-  fn run(Self, @circuit.Program, repetitions? : Int32) -> SamplerResult raise
+  fn[Q : @circuit.Qid] run(Self, @circuit.Circuit[Q], repetitions? : Int32) -> SamplerResult raise
 }
 
 pub(open) trait SimulationState {

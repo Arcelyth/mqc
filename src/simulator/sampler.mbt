@@ -1,6 +1,6 @@
 ///|
-/// A backend that samples a compiled program.
+/// A backend that samples a circuit.
 pub(open) trait Sampler {
   /// Omitted repetitions means one shot.
-  fn run(Self, @circuit.Program, repetitions? : Int32) -> SamplerResult raise
+  fn[Q : @circuit.Qid] run(Self, @circuit.Circuit[Q], repetitions? : Int32) -> SamplerResult raise
 }

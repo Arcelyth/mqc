@@ -110,8 +110,6 @@ pub using @simulator {type MeasurementRecords}
 
 pub using @circuit {type Operation}
 
-pub using @circuit {type Program}
-
 pub using @circuit {type QubitId}
 
 pub using @circuit {type QuditId}

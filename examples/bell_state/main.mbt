@@ -20,8 +20,7 @@ fn measure_bell() -> Unit raise {
   let bell = Circuit::from_op([h(a), cnot(a, b), measure([a, b], key="bell")])
 
   let simulator = StateVectorSimulator::new()
-  let program = bell.compile(name="Bell pair")
-  let result = simulator.run(program, repetitions=100)
+  let result = simulator.run(bell, repetitions=100)
   show_result(result)
 }
 

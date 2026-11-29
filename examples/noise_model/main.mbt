@@ -22,14 +22,14 @@ fn compare_damping() -> Unit raise {
   let circuit = preparation.with_noise(@noise.PerTargetNoise::new(damping))
 
   // The density matrix includes both outcomes before any measurement.
-  let density = DensityMatrixSimulator::new().simulate(circuit.compile())
+  let density = DensityMatrixSimulator::new().simulate(circuit)
   let exact = density.state.probabilities()
 
   // Each state-vector shot follows one trajectory. A zero means the qubit decayed.
   circuit.append(measure([q]))
   let shots = 4096
   let records = StateVectorSimulator::new(seed=7UL).run(
-      circuit.compile(),
+      circuit,
       repetitions=shots,
     ).records
   let counts = [0, 0]

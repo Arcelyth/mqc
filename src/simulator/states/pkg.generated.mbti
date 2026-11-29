@@ -9,7 +9,9 @@ import {
 }
 
 // Values
-pub fn evolve(@circuit.Program) -> StateVector raise StateError
+pub fn[Q : @circuit.Qid] evolve(@circuit.Circuit[Q]) -> StateVector raise StateError
+
+pub fn evolve_indexed(Array[UInt32], ArrayView[@circuit.Instruction[Int32]]) -> StateVector raise StateError
 
 // Errors
 #derive(@debug.Debug)

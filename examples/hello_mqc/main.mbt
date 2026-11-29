@@ -9,7 +9,7 @@ fn main raise {
   println(circuit)
 
   let simulator = StateVectorSimulator::new()
-  let result = simulator.run(circuit.compile(), repetitions=20)
+  let result = simulator.run(circuit, repetitions=20)
   println("Results:")
   println(result)
 }

@@ -1,11 +1,22 @@
 ///|
 /// Execute unitary kernels. Terminal measurements leave the returned state unchanged.
 /// The first wire is the most significant basis digit.
-pub fn evolve(program : @circuit.Program) -> StateVector raise StateError {
+pub fn[Q : @circuit.Qid] evolve(
+  circuit : @circuit.Circuit[Q],
+) -> StateVector raise StateError {
+  let instructions = circuit.indexed_instructions()
+  evolve_indexed(circuit.dim(), instructions[:])
+}
+
+///|
+pub fn evolve_indexed(
+  dimensions : Array[UInt32],
+  instructions : ArrayView[@circuit.Instruction[Int32]],
+) -> StateVector raise StateError {
   // This path skips measurements and never draws random values.
-  let state = StateVectorState::new(program.dim(), seed=0UL)
+  let state = StateVectorState::new(dimensions, seed=0UL)
   let mut measuring = false
-  for instruction in program.instructions(expand_loops=true) {
+  for instruction in @circuit.expand_counted_loops(instructions.iter()) {
     let operation = instruction.operation()
     if operation is ControlFlow(_) {
       raise InvalidCondition("evolve cannot evaluate measurement conditions")

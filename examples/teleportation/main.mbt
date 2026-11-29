@@ -46,7 +46,7 @@ fn teleport() -> Unit raise {
   ])
   let shots = 256
   let records = StateVectorSimulator::new(seed=7UL).run(
-      circuit.compile(),
+      circuit,
       repetitions=shots,
     ).records
   let counts = [0, 0, 0, 0]

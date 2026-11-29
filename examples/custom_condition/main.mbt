@@ -46,7 +46,7 @@ fn measure_parity() -> Unit raise {
     measure([output], key="parity"),
   ])
   let simulator = StateVectorSimulator::new(seed=1UL)
-  let records = simulator.run(circuit.compile(), repetitions=8).records
+  let records = simulator.run(circuit, repetitions=8).records
   println("a b parity")
   for shot in 0..<8 {
     let a = records.get(shot, 0, 0).unwrap()

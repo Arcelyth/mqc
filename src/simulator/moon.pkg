@@ -4,7 +4,6 @@ import {
   "Arcelyth/mqc/maths",
   "Arcelyth/mqc/circuit",
   "moonbitlang/core/random",
-  "moonbitlang/core/immut/hashmap",
 }
 
 import {

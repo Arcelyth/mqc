@@ -9,20 +9,16 @@ pub using @result {
 }
 
 ///|
-/// Measurement results produced by sampling a quantum program.
+/// Measurement results produced by sampling a circuit.
 /// An if_else block uses as many columns as its wider arm. Unused trailing
 /// columns in the selected arm contain -1, outside the range of basis digits.
 pub(all) struct SamplerResult {
-  params : ParamBinding
   records : MeasurementRecords
 }
 
 ///|
-pub fn SamplerResult::new(
-  params~ : ParamBinding = ParamBinding::empty(),
-  records : @maths.Array3[Int32],
-) -> SamplerResult {
-  { params, records: { digits: records, layouts: [], }, }
+pub fn SamplerResult::new(records : @maths.Array3[Int32]) -> SamplerResult {
+  { records: { digits: records, layouts: [], }, }
 }
 
 ///|
@@ -51,7 +47,6 @@ pub(all) struct StepResult[S] {
 /// The final backend state and actual measurement records for one execution.
 pub(all) struct TrialResult[S] {
   state : S
-  params : ParamBinding
   records : @maths.Array3[Int32]
 }
 

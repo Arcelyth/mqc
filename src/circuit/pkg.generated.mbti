@@ -5,12 +5,13 @@ import {
   "Arcelyth/mqc/circuit/kernel",
   "Arcelyth/mqc/circuit/parameter",
   "Arcelyth/mqc/gate",
-  "Arcelyth/mqc/maths",
   "Arcelyth/mqc/qinfo",
   "moonbitlang/core/debug",
 }
 
 // Values
+pub fn expand_counted_loops(Iter[Instruction[Int32]]) -> Iter[Instruction[Int32]]
+
 pub fn[Q : Qid] measure(Array[Q], key? : String) -> Instruction[Q] raise
 
 // Errors
@@ -41,7 +42,6 @@ pub fn[Q] Circuit::assign_parameters(Self[Q], Map[@parameter.Parameter, @paramet
 pub fn[Q] Circuit::bind(Self[Q], Map[@parameter.Parameter, Double], strict? : Bool) -> Unit raise
 pub fn[Q] Circuit::clbit_index(Self[Q], ClbitId) -> Int32?
 pub fn[Q] Circuit::clbits(Self[Q]) -> Array[ClbitId]
-pub fn[Q : Qid] Circuit::compile(Self[Q], name? : String) -> Program raise @maths.ShapeError
 pub fn[Q : Qid] Circuit::concat(Self[Q], Self[Q]) -> Self[Q] raise CircuitError
 pub fn[Q] Circuit::copy(Self[Q]) -> Self[Q]
 pub fn[Q : Qid] Circuit::dim(Self[Q]) -> Array[UInt32]
@@ -52,6 +52,7 @@ pub fn[Q] Circuit::get_parameter(Self[Q], String) -> @parameter.Parameter?
 pub fn[Q] Circuit::global_phase(Self[Q]) -> @parameter.ParamExpr
 pub fn[Q : Qid] Circuit::if_else(Self[Q], &Condition, Self[Q], Self[Q]) -> Unit raise CircuitError
 pub fn[Q : Qid] Circuit::index_of(Self[Q], Q) -> Int32?
+pub fn[Q : Qid] Circuit::indexed_instructions(Self[Q]) -> Array[Instruction[Int32]]
 pub fn[Q] Circuit::instructions(Self[Q]) -> Iter[Instruction[Q]]
 pub fn[Q] Circuit::length(Self[Q]) -> Int32
 pub fn[Q : Qid] Circuit::new(Array[Q], clbits? : Array[ClbitId]) -> Self[Q] raise CircuitError
@@ -132,13 +133,6 @@ pub(all) enum Operation[Q] {
 }
 pub fn[Q] Operation::gate(Self[Q]) -> &@gate.Gate?
 pub fn[Q] Operation::name(Self[Q]) -> String
-
-type Program
-pub fn Program::dim(Self) -> Array[UInt32]
-pub fn Program::instructions(Self, expand_loops? : Bool) -> Iter[Instruction[Int32]]
-pub fn Program::length(Self) -> Int32
-pub fn Program::name(Self) -> String
-pub fn Program::shape(Self) -> @maths.Shape
 
 #alias(Qubit)
 #derive(Compare, Eq, Hash, @debug.Debug)

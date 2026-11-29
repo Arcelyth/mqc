@@ -9,7 +9,7 @@ test "repeated measurements are grouped and counted by key" {
     @circuit.measure([b, a], key="pair"),
   ])
   let simulator = @simulator.StateVectorSimulator::new()
-  let records = simulator.run(circuit.compile(), repetitions=2).records
+  let records = simulator.run(circuit, repetitions=2).records
   assert_eq(records.for_key("pair"), [[[1, 0], [0, 1]], [[1, 0], [0, 1]]])
   assert_true(records.histogram("pair") == Map([([1, 0], 2), ([0, 1], 2)]))
   assert_eq(records.for_key("flag"), [[[0]], [[0]]])

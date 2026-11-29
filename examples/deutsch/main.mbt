@@ -40,7 +40,7 @@ fn classify(
   circuit.extend_ops(query(input, target))
   // The last Hadamard gives 0 for equal signs and 1 for opposite signs.
   circuit.extend_ops([h(input), measure([input], key="answer")])
-  let result = StateVectorSimulator::new().run(circuit.compile(), repetitions=1)
+  let result = StateVectorSimulator::new().run(circuit, repetitions=1)
   if result.records.get(0, 0, 0).unwrap() == 0 {
     "constant"
   } else {

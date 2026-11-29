@@ -28,44 +28,45 @@ pub fn StateVectorSimulator::name(self : StateVectorSimulator) -> String {
 }
 
 ///|
-pub fn StateVectorSimulator::simulate(
+pub fn[Q : @circuit.Qid] StateVectorSimulator::simulate(
   self : StateVectorSimulator,
-  program : @circuit.Program,
+  circuit : @circuit.Circuit[Q],
   initial_state? : StateVectorState,
 ) -> TrialResult[StateVectorState] raise {
-  self.engine.simulate(program, initial_state?)
+  self.engine.simulate(circuit, initial_state?)
 }
 
 ///|
-pub fn StateVectorSimulator::simulate_steps(
+pub fn[Q : @circuit.Qid] StateVectorSimulator::simulate_steps(
   self : StateVectorSimulator,
-  program : @circuit.Program,
+  circuit : @circuit.Circuit[Q],
   visit : (StepResult[StateVectorState]) -> Unit raise,
   initial_state? : StateVectorState,
 ) -> TrialResult[StateVectorState] raise {
-  self.engine.simulate_steps(program, visit, initial_state?)
+  self.engine.simulate_steps(circuit, visit, initial_state?)
 }
 
 ///|
-pub fn StateVectorSimulator::simulate_batch(
+pub fn[Q : @circuit.Qid] StateVectorSimulator::simulate_batch(
   self : StateVectorSimulator,
-  programs : Array[@circuit.Program],
+  circuits : Array[@circuit.Circuit[Q]],
 ) -> Array[Result[TrialResult[StateVectorState], Error]] {
-  self.engine.simulate_batch(programs)
+  self.engine.simulate_batch(circuits)
 }
 
 ///|
 pub impl Sampler for StateVectorSimulator with fn run(
   self,
-  program,
+  circuit,
   repetitions?,
 ) -> SamplerResult raise {
   let repetitions = repetitions.unwrap_or(1)
-  match sampling_plan(program, repetitions, sample_channels=true) {
+  let (shape, instructions) = simulation_input(circuit)
+  match sampling_plan(instructions[:], repetitions, sample_channels=true) {
     Terminal(targets, layout) =>
       sample_terminal(
-        @states.evolve(program).probabilities(),
-        program,
+        @states.evolve_indexed(shape.to_array(), instructions[:]).probabilities(),
+        shape,
         targets,
         layout,
         repetitions,
@@ -74,7 +75,8 @@ pub impl Sampler for StateVectorSimulator with fn run(
     Shots(width) =>
       sample_shots(
         self.engine,
-        program,
+        shape.to_array(),
+        instructions[:],
         repetitions,
         width,
         StateVectorState::measurement_layout,

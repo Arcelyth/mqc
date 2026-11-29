@@ -142,22 +142,16 @@ pub fn[Q : Qid] Circuit::index_of(self : Circuit[Q], qid : Q) -> Int32? {
 }
 
 ///|
-/// Compile the circuit and its global phase to a program.
-/// The register size must fit the basis index range.
-pub fn[Q : Qid] Circuit::compile(
+/// Snapshot instructions with quantum operands resolved to wire positions.
+/// A nonzero or symbolic global phase precedes the circuit's instructions.
+pub fn[Q : Qid] Circuit::indexed_instructions(
   self : Circuit[Q],
-  name~ : String = "circuit",
-) -> Program raise @maths.ShapeError {
+) -> Array[Instruction[Int32]] {
   let qubits = self.qubits
-  let shape = @maths.Shape::new(qubits.dims())
-  {
-    label: name,
-    shape,
-    ops: self
-    .execution_instructions()
-    .map(instruction => instruction.map_wires(q => qubits.index(q)))
-    .collect(),
-  }
+  self
+  .execution_instructions()
+  .map(instruction => instruction.map_wires(q => qubits.index(q)))
+  .collect()
 }
 
 ///|
