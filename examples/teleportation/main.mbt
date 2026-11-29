@@ -8,7 +8,7 @@ using @mqc {
   phase,
   measure,
   type Circuit,
-  type QubitId,
+  type Qubit,
   type StateVectorSimulator,
   type MeasurementCondition,
 }
@@ -20,9 +20,9 @@ fn main {
 
 ///|
 fn teleport() -> Unit raise {
-  let input = QubitId(0U)
-  let alice = QubitId(1U)
-  let bob = QubitId(2U)
+  let input = Qubit(0)
+  let alice = Qubit(1)
+  let bob = Qubit(2)
   let angle = 1.2
   let ph = 0.7
   let circuit = Circuit::from_op([
@@ -45,7 +45,7 @@ fn teleport() -> Unit raise {
     measure([bob], key="check"),
   ])
   let shots = 256
-  let records = StateVectorSimulator::new(seed=7UL).run(
+  let records = StateVectorSimulator::new(seed=7).run(
       circuit,
       repetitions=shots,
     ).records

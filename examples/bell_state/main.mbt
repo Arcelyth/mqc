@@ -4,7 +4,7 @@ using @mqc {
   cnot,
   measure,
   type Circuit,
-  type QubitId,
+  type Qubit,
   type StateVectorSimulator,
 }
 
@@ -15,8 +15,8 @@ fn main {
 
 ///|
 fn measure_bell() -> Unit raise {
-  let a = QubitId(0U)
-  let b = QubitId(1U)
+  let a = Qubit(0)
+  let b = Qubit(1)
   let bell = Circuit::from_op([h(a), cnot(a, b), measure([a, b], key="bell")])
 
   let simulator = StateVectorSimulator::new()

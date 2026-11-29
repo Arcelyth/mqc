@@ -9,7 +9,7 @@ using @mqc {
   h,
   measure,
   type Circuit,
-  type QubitId,
+  type Qubit,
   type StateVectorSimulator,
   trait Condition,
 }
@@ -33,9 +33,9 @@ fn main {
 
 ///|
 fn measure_parity() -> Unit raise {
-  let a = QubitId(0U)
-  let b = QubitId(1U)
-  let output = QubitId(2U)
+  let a = Qubit(0)
+  let b = Qubit(1)
+  let output = Qubit(2)
   let odd = Parity::{ left: "a", right: "b", }
   let circuit = Circuit::from_op([
     h(a),
@@ -45,7 +45,7 @@ fn measure_parity() -> Unit raise {
     x(output).when(odd),
     measure([output], key="parity"),
   ])
-  let simulator = StateVectorSimulator::new(seed=1UL)
+  let simulator = StateVectorSimulator::new(seed=1)
   let records = simulator.run(circuit, repetitions=8).records
   println("a b parity")
   for shot in 0..<8 {

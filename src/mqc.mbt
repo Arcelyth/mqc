@@ -7,10 +7,16 @@ pub using @circuit {
   trait MeasurementRecord,
   type MeasurementCondition,
   type QubitId,
+  // Alias of QubitId.
+  type Qubit,
   type QuditId,
+  // Alias of QuditId.
+  type Qudit,
   type Operation,
   type ControlFlow,
   type ClbitId,
+  // Alias of ClbitId.
+  type Clbit,
   type Circuit,
   type Instruction,
   type IfElse,

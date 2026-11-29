@@ -77,6 +77,8 @@ pub using @circuit {type Circuit}
 
 pub using @circuit {type CircuitError}
 
+pub using @circuit {type ClbitId as Clbit}
+
 pub using @circuit {type ClbitId}
 
 pub using @maths {type Complex}
@@ -111,7 +113,11 @@ pub using @simulator {type MeasurementRecords}
 
 pub using @circuit {type Operation}
 
+pub using @circuit {type QubitId as Qubit}
+
 pub using @circuit {type QubitId}
+
+pub using @circuit {type QuditId as Qudit}
 
 pub using @circuit {type QuditId}
 

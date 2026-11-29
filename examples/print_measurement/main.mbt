@@ -1,12 +1,5 @@
 ///|
-using @mqc {
-  x,
-  h,
-  measure,
-  type Circuit,
-  type QubitId,
-  type StateVectorSimulator,
-}
+using @mqc {x, h, measure, type Circuit, type Qubit, type StateVectorSimulator}
 
 ///|
 fn main {
@@ -15,7 +8,7 @@ fn main {
 
 ///|
 fn print_measurement() -> Unit raise {
-  let a = QubitId(0U)
+  let a = Qubit(0)
   let c = Circuit::from_op([x(a), h(a), measure([a])])
 
   let simulator = StateVectorSimulator::new()

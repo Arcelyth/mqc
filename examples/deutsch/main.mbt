@@ -5,7 +5,7 @@ using @mqc {
   cnot,
   measure,
   type Circuit,
-  type QubitId,
+  type Qubit,
   type CircuitError,
   type Instruction,
   type StateVectorSimulator,
@@ -16,9 +16,9 @@ using @mqc {
 fn oracle(
   f0 : Bool,
   f1 : Bool,
-  input : QubitId,
-  target : QubitId,
-) -> Array[Instruction[QubitId]] raise CircuitError {
+  input : Qubit,
+  target : Qubit,
+) -> Array[Instruction[Qubit]] raise CircuitError {
   let ops = []
   if f0 {
     ops.push(x(target))
@@ -31,10 +31,10 @@ fn oracle(
 
 ///|
 fn classify(
-  query : (QubitId, QubitId) -> Array[Instruction[QubitId]] raise CircuitError,
+  query : (Qubit, Qubit) -> Array[Instruction[Qubit]] raise CircuitError,
 ) -> String raise {
-  let input = QubitId(0U)
-  let target = QubitId(1U)
+  let input = Qubit(0)
+  let target = Qubit(1)
   // Prepare |+> on the input and |-> on the target. Flipping |-> changes its sign.
   let circuit = Circuit::from_op([h(input), x(target), h(target)])
   circuit.extend_ops(query(input, target))
