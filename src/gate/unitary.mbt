@@ -1,10 +1,9 @@
 ///|
 /// An immutable unitary gate.
-struct Gate {
+struct UnitaryGate {
   label : String
   shape : @maths.Shape
-  /// Immutable numerical kernel, shared by derived values when possible.
-  kernel_value : &UnitaryKernel
+  kernel_value : &@kernel.UnitaryKernel
 }
 
 ///|
@@ -17,12 +16,12 @@ struct Gate {
 ///
 /// The tolerance must be finite, positive, and at most 0.000001. It bounds
 /// absolute errors in column inner products. Accepted entries are kept without normalization.
-pub fn Gate::unitary(
+pub fn UnitaryGate::unitary(
   name : String,
   dimensions : Array[UInt32],
   matrix : Array[@maths.Complex],
   tolerance~ : Double = 1.0e-10,
-) -> Gate raise {
+) -> UnitaryGate raise {
   if tolerance.is_nan() ||
     tolerance.is_inf() ||
     tolerance <= 0.0 ||
@@ -33,7 +32,7 @@ pub fn Gate::unitary(
   let size = shape.size()
   let entries = size.to_int64() * size.to_int64()
   if entries > 2147483647L {
-    raise SizeLimit(2147483647)
+    raise InvalidGate("matrix exceeds the index range")
   }
   if matrix.length().to_int64() != entries {
     raise InvalidGate("matrix size does not match the shape")
@@ -64,19 +63,19 @@ pub fn Gate::unitary(
       }
     }
   }
-  { label: name, shape, kernel_value: matrix_kernel(matrix.copy(), size), }
+  { label: name, shape, kernel_value: matrix_kernel(matrix.copy()[:], size), }
 }
 
 ///|
 /// Bind a custom unitary kernel to a shape.
-pub fn Gate::from_kernel(
+pub fn UnitaryGate::from_kernel(
   name : String,
   dimensions : Array[UInt32],
-  kernel : &UnitaryKernel,
-) -> Gate raise {
+  kernel : &@kernel.UnitaryKernel,
+) -> UnitaryGate raise {
   let shape = @maths.Shape::new(dimensions)
   let size = shape.size()
-  if LinearKernel::size(kernel) != size {
+  if @kernel.LinearKernel::size(kernel) != size {
     raise InvalidGate("kernel dimension or workspace is invalid")
   }
   { label: name, shape, kernel_value: kernel, }
@@ -84,12 +83,12 @@ pub fn Gate::from_kernel(
 
 ///|
 /// Constructs a monomial unitary gate from a column permutation and phase factors.
-pub fn Gate::monomial(
+pub fn UnitaryGate::monomial(
   name : String,
   dimensions : Array[UInt32],
   columns : Array[Int32],
   phases : Array[@maths.Complex],
-) -> Gate raise {
+) -> UnitaryGate raise {
   let shape = @maths.Shape::new(dimensions)
   let size = shape.size()
   if columns.length() != size || phases.length() != size {
@@ -109,7 +108,7 @@ pub fn Gate::monomial(
   {
     label: name,
     shape,
-    kernel_value: MonomialKernel::{
+    kernel_value: @kernel.MonomialKernel::{
       columns: columns.copy(),
       phases: phases.copy(),
     },
@@ -118,12 +117,12 @@ pub fn Gate::monomial(
 
 ///|
 /// Create a diagonal unitary from one phase per basis state.
-pub fn Gate::diagonal(
+pub fn UnitaryGate::diagonal(
   name : String,
   dimensions : Array[UInt32],
   phases : Array[@maths.Complex],
-) -> Gate raise {
-  Gate::monomial(
+) -> UnitaryGate raise {
+  UnitaryGate::monomial(
     name,
     dimensions,
     Array::makei(phases.length(), i => i),
@@ -132,39 +131,38 @@ pub fn Gate::diagonal(
 }
 
 ///|
-pub fn Gate::name(self : Gate) -> String {
+pub fn UnitaryGate::name(self : UnitaryGate) -> String {
   self.label
 }
 
 ///|
-pub fn Gate::dim(self : Gate) -> Array[UInt32] {
+pub fn UnitaryGate::dim(self : UnitaryGate) -> Array[UInt32] {
   self.shape.to_array()
 }
 
 ///|
-pub fn Gate::arity(self : Gate) -> Int32 {
+pub fn UnitaryGate::arity(self : UnitaryGate) -> Int32 {
   self.shape.length()
 }
 
 ///|
-pub fn Gate::size(self : Gate) -> Int32 {
+pub fn UnitaryGate::size(self : UnitaryGate) -> Int32 {
   self.shape.size()
 }
 
 ///|
-pub fn Gate::shape(self : Gate) -> @maths.Shape {
+pub fn UnitaryGate::shape(self : UnitaryGate) -> @maths.Shape {
   self.shape
 }
 
 ///|
-/// Return the immutable unitary kernel for this gate.
-pub fn Gate::kernel(self : Gate) -> &UnitaryKernel {
+pub fn UnitaryGate::kernel(self : UnitaryGate) -> &@kernel.UnitaryKernel {
   self.kernel_value
 }
 
 ///|
 /// Return the inverse unitary using the kernel's adjoint.
-pub fn Gate::adjoint(self : Gate) -> Gate {
+pub fn UnitaryGate::adjoint(self : UnitaryGate) -> UnitaryGate {
   {
     label: self.label + "†",
     shape: self.shape,
@@ -178,14 +176,15 @@ pub fn Gate::adjoint(self : Gate) -> Gate {
 ///
 /// `control_dimensions` specifies the dimension of each control wire.
 /// `control_values` specifies the required basis-state value of each control wire to activate the gate. 
+///
 /// For example, control values [1, 2] activate the gate when the first two
-/// control wires have basis digits 1 and 2, respectively. The default for
-/// each control is its highest basis digit.
-pub fn Gate::controlled(
-  self : Gate,
+/// control wires have basis digits 1 and 2, respectively. 
+/// The default for each control is its highest basis digit.
+pub fn UnitaryGate::controlled(
+  self : UnitaryGate,
   control_dimensions~ : Array[UInt32] = [2U],
   control_values? : Array[UInt32],
-) -> Gate raise {
+) -> UnitaryGate raise {
   let shape = control_dimensions.copy()
   for i in 0..<self.shape.length() {
     shape.push(self.shape[i])
@@ -196,7 +195,7 @@ pub fn Gate::controlled(
     control_dimensions.map(fn(dimension) { dimension - 1U })
   })
   if values.length() != control_dimensions.length() {
-    raise TargetCount(control_dimensions.length(), values.length())
+    raise InvalidGate("expected one value per control wire")
   }
 
   let mut block = 0
@@ -210,7 +209,7 @@ pub fn Gate::controlled(
   if control_dimensions.is_empty() {
     return self
   }
-  Gate::from_kernel("C(" + self.label + ")", shape, ControlledKernel::{
+  UnitaryGate::from_kernel("C(" + self.label + ")", shape, @kernel.ControlledKernel::{
     inner: self.kernel_value,
     size: controlled_shape.size(),
     offset: block * self.size(),
@@ -218,39 +217,57 @@ pub fn Gate::controlled(
 }
 
 ///|
-/// Export the unitary matrix.
-pub fn Gate::matrix(self : Gate) -> @maths.CMat raise @maths.MatrixError {
-  let size = self.size()
-  let entries = size.to_int64() * size.to_int64()
-  if entries > 2147483647L {
-    raise @maths.MatrixError::DimensionOverflow(size, size)
-  }
-  let matrix = Array::make(entries.to_int(), @maths.Complex::zero())
-  let input_re = Array::make(size, 0.0)
-  let input_im = Array::make(size, 0.0)
-  let re = Array::make(size, 0.0)
-  let im = Array::make(size, 0.0)
-  let kernel = self.kernel()
-  for column in 0..<size {
-    input_re[column] = 1.0
-    LinearKernel::apply(kernel, {
-      input_re: input_re[:],
-      input_im: input_im[:],
-      output_re: re.mut_view(),
-      output_im: im.mut_view(),
-    })
-    for row in 0..<size {
-      matrix[row * size + column] = @maths.Complex::new(re[row], im[row])
-    }
-    input_re[column] = 0.0
-  }
-  @maths.Matrix::from_array(size, size, matrix)
-}
-
-///|
-pub impl Debug for Gate with fn to_repr(self) {
+pub impl Debug for UnitaryGate with fn to_repr(self) {
   Debug::to_repr((self.label, self.shape.to_array()))
 }
 
 ///|
-pub extend Gate with Debug::{to_repr}
+pub extend UnitaryGate with Debug::{to_repr}
+
+///|
+pub impl Gate for UnitaryGate with fn name(self) {
+  self.name()
+}
+
+///|
+pub impl Gate for UnitaryGate with fn shape(self) {
+  self.shape()
+}
+
+///|
+pub impl Gate for UnitaryGate with fn kernel(self) {
+  self.kernel()
+}
+
+///|
+pub impl Gate for UnitaryGate with fn inverse(self) {
+  self.adjoint()
+}
+
+///|
+pub extend UnitaryGate with Gate::{inverse}
+
+///|
+fn matrix_kernel(
+  data : ArrayView[@maths.Complex],
+  size : Int32,
+) -> &@kernel.UnitaryKernel {
+  let columns = Array::make(size, -1)
+  let phases = Array::make(size, @maths.Complex::from_real(0.0))
+  for row in 0..<size {
+    for col in 0..<size {
+      let value = data[row * size + col]
+      if value.re != 0.0 || value.im != 0.0 {
+        if columns[row] >= 0 {
+          return @kernel.DenseKernel::{ data, size, }
+        }
+        columns[row] = col
+        phases[row] = value
+      }
+    }
+    if columns[row] < 0 {
+      return @kernel.DenseKernel::{ data, size, }
+    }
+  }
+  @kernel.MonomialKernel::{ columns, phases, }
+}

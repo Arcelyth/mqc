@@ -357,6 +357,8 @@ fn[Q : Qid] adjoint_body(
         } else {
           result.ops.push(instruction)
         }
+      Gate(gate) =>
+        result.append({ ..instruction, operation: Gate(gate.inverse()), })
       GlobalPhase(phase) => {
         let angle = (-phase.angle).assign(Map([])) catch {
           error => raise CircuitError::Parameter(error)
@@ -382,7 +384,7 @@ fn[Q : Qid] adjoint_body(
 /// For the Bell circuit, `println(circuit)` prints this diagram.
 ///
 /// ```text
-/// 0: ───H───CNOT───M("bell")───
+/// 0: ───h───cx───M("bell")───
 /// 1: ───────#2─────M───────────
 /// ```
 pub impl[Q : Qid + Show] Show for Circuit[Q] with fn output(self, logger) {

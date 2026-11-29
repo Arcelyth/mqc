@@ -1,7 +1,7 @@
 import {
   "Arcelyth/mqc/circuit",
   "Arcelyth/mqc/qinfo",
-  "Arcelyth/mqc/gates",
+  "Arcelyth/mqc/gate",
 }
 
 import {

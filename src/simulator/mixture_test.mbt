@@ -2,8 +2,8 @@
 test "a fixed I/X mixture evolves populations and samples one gate per shot" {
   let q = @circuit.QubitId(0U)
   let channel = @qinfo.Channel::mixture([
-    (0.75, @gates.i().matrix()),
-    (0.25, @gates.x().matrix()),
+    (0.75, @gate.StandardGate::I.matrix()),
+    (0.25, @gate.StandardGate::X.matrix()),
   ])
   let circuit = @circuit.Circuit::from_op([
     @circuit.Instruction::new(Channel(channel), [q]),

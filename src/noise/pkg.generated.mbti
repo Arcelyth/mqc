@@ -3,6 +3,7 @@ package "Arcelyth/mqc/noise"
 
 import {
   "Arcelyth/mqc/circuit",
+  "Arcelyth/mqc/gate",
   "Arcelyth/mqc/qinfo",
   "moonbitlang/core/debug",
 }
@@ -24,7 +25,7 @@ pub fn NoiseError::to_repr(Self) -> @debug.Repr
 
 // Types and methods
 type PerTargetNoise
-pub fn PerTargetNoise::after_gate(Self, @circuit.Gate, ArrayView[Int32]) -> Array[(@qinfo.Channel, Array[Int32])] raise @circuit.CircuitError
+pub fn PerTargetNoise::after_gate(Self, &@gate.Gate, ArrayView[Int32]) -> Array[(@qinfo.Channel, Array[Int32])] raise @circuit.CircuitError
 pub fn PerTargetNoise::new(@qinfo.Channel) -> Self raise NoiseError
 pub impl @circuit.NoiseModel for PerTargetNoise
 

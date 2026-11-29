@@ -70,7 +70,7 @@ pub fn[Q] Instruction::targets(self : Instruction[Q]) -> Array[Q] {
 
 ///|
 /// Return the gate of a direct unitary instruction, including a bound phase.
-pub fn[Q] Instruction::gate(self : Instruction[Q]) -> Gate? {
+pub fn[Q] Instruction::gate(self : Instruction[Q]) -> &@gate.Gate? {
   self.operation.gate()
 }
 

@@ -3,6 +3,6 @@ import {
   "Arcelyth/mqc/qinfo",
   "Arcelyth/mqc/maths",
   "Arcelyth/mqc/simulator",
-  "Arcelyth/mqc/gates",
+  "Arcelyth/mqc/gate",
   "Arcelyth/mqc/noise",
 }

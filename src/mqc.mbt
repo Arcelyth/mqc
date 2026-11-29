@@ -10,7 +10,6 @@ pub using @circuit {
   trait UnitaryKernel,
   type QubitId,
   type QuditId,
-  type Gate,
   type Operation,
   type ControlFlow,
   type ClbitId,
@@ -26,7 +25,12 @@ pub using @circuit {
 pub using @qinfo {type Channel, type ChannelError}
 
 ///|
-pub using @gates {type GateError}
+pub using @gate {
+  trait Gate,
+  type GateError,
+  type StandardGate,
+  type UnitaryGate,
+}
 
 ///|
 pub using @maths {type Complex}

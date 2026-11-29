@@ -1,12 +1,9 @@
 import {
   "Arcelyth/mqc/circuit",
+  "Arcelyth/mqc/gate",
   "Arcelyth/mqc/circuit/kernel",
   "Arcelyth/mqc/qinfo",
   "Arcelyth/mqc/maths",
   "moonbitlang/core/quickcheck/splitmix",
   "moonbitlang/core/random",
 }
-
-import {
-  "Arcelyth/mqc/gates",
-} for "test"

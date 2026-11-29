@@ -3,19 +3,25 @@ test "Pauli noise channels assign the total error probability to the requested g
   let cases = [
     (
       @noise.bit_flip(0.375),
-      [(@gates.i().matrix(), 0.625), (@gates.x().matrix(), 0.375)],
+      [
+        (@gate.StandardGate::I.matrix(), 0.625),
+        (@gate.StandardGate::X.matrix(), 0.375),
+      ],
     ),
     (
       @noise.phase_flip(0.375),
-      [(@gates.i().matrix(), 0.625), (@gates.z().matrix(), 0.375)],
+      [
+        (@gate.StandardGate::I.matrix(), 0.625),
+        (@gate.StandardGate::Z.matrix(), 0.375),
+      ],
     ),
     (
       @noise.depolarize(0.375),
       [
-        (@gates.i().matrix(), 0.625),
-        (@gates.x().matrix(), 0.125),
-        (@gates.y().matrix(), 0.125),
-        (@gates.z().matrix(), 0.125),
+        (@gate.StandardGate::I.matrix(), 0.625),
+        (@gate.StandardGate::X.matrix(), 0.125),
+        (@gate.StandardGate::Y.matrix(), 0.125),
+        (@gate.StandardGate::Z.matrix(), 0.125),
       ],
     ),
   ]

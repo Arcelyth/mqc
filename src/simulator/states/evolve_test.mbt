@@ -5,9 +5,9 @@ test "evolve preserves phase and target order before terminal measurements" {
   let b = @circuit.QuditId::new(2U, 2U)
   let circuit = @circuit.Circuit::new([a, spectator, b])
   circuit.extend_ops([
-    @circuit.Instruction::new(Gate(@gates.h()), [b]),
-    @circuit.Instruction::new(Gate(@gates.cnot()), [b, a]),
-    @circuit.Instruction::new(Gate(@gates.s()), [a]),
+    @circuit.Instruction::new(Gate(@gate.StandardGate::H), [b]),
+    @circuit.Instruction::new(Gate(@gate.StandardGate::CX), [b, a]),
+    @circuit.Instruction::new(Gate(@gate.StandardGate::S), [a]),
     @circuit.measure([b, a]),
   ])
   // In wire order [a, spectator, b], the state is (|000> + i|101>) / sqrt(2).

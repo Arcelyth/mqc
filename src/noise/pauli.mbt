@@ -7,7 +7,10 @@
 /// $$
 pub fn bit_flip(p : Double) -> @qinfo.Channel raise {
   @qinfo.Channel::mixture(
-    [(1.0 - p, @gates.i().matrix()), (p, @gates.x().matrix())],
+    [
+      (1.0 - p, @gate.StandardGate::I.matrix()),
+      (p, @gate.StandardGate::X.matrix()),
+    ],
     name="BitFlip",
   )
 }
@@ -21,7 +24,10 @@ pub fn bit_flip(p : Double) -> @qinfo.Channel raise {
 /// $$
 pub fn phase_flip(p : Double) -> @qinfo.Channel raise {
   @qinfo.Channel::mixture(
-    [(1.0 - p, @gates.i().matrix()), (p, @gates.z().matrix())],
+    [
+      (1.0 - p, @gate.StandardGate::I.matrix()),
+      (p, @gate.StandardGate::Z.matrix()),
+    ],
     name="PhaseFlip",
   )
 }
@@ -43,10 +49,10 @@ pub fn depolarize(p : Double) -> @qinfo.Channel raise {
   let weight = p / 3.0
   @qinfo.Channel::mixture(
     [
-      (1.0 - p, @gates.i().matrix()),
-      (weight, @gates.x().matrix()),
-      (weight, @gates.y().matrix()),
-      (weight, @gates.z().matrix()),
+      (1.0 - p, @gate.StandardGate::I.matrix()),
+      (weight, @gate.StandardGate::X.matrix()),
+      (weight, @gate.StandardGate::Y.matrix()),
+      (weight, @gate.StandardGate::Z.matrix()),
     ],
     name="Depolarize",
   )

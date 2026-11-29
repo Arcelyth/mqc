@@ -1,20 +1,19 @@
 ///|
 struct GlobalPhase {
   angle : ParamExpr
-  gate : Gate?
+  gate : &@gate.Gate?
 }
 
 ///|
 fn GlobalPhase::new(angle : ParamExpr) -> GlobalPhase {
-  let gate = angle
+  let gate : &@gate.Gate? = angle
     .constant_value()
-    .map(value => Gate::{
-      label: "global phase",
-      shape: try! @maths.Shape::new([]),
-      kernel_value: MonomialKernel::{
+    .map(value => {
+      let gate = try! @gate.UnitaryGate::from_kernel("global phase", [], MonomialKernel::{
         columns: [0],
         phases: [@maths.Complex::exp_i(value)],
-      },
+      })
+      gate
     })
   { angle, gate, }
 }
@@ -31,6 +30,6 @@ fn[Q] GlobalPhase::instruction(angle : ParamExpr) -> Instruction[Q]? {
 
 ///|
 /// Return the zero-wire gate when the phase has a numeric angle.
-pub fn GlobalPhase::gate(self : GlobalPhase) -> Gate? {
+pub fn GlobalPhase::gate(self : GlobalPhase) -> &@gate.Gate? {
   self.gate
 }

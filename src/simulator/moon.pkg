@@ -8,6 +8,6 @@ import {
 }
 
 import {
-  "Arcelyth/mqc/gates",
+  "Arcelyth/mqc/gate",
   "Arcelyth/mqc/qinfo",
 } for "test"

@@ -1,7 +1,7 @@
 ///|
 /// The operation stored in an instruction. The instruction carries its operands.
 pub(all) enum Operation[Q] {
-  Gate(Gate)
+  Gate(&@gate.Gate)
   Channel(@qinfo.Channel)
   Measure(Measurement)
   ControlFlow(ControlFlow[Q])
@@ -21,7 +21,7 @@ pub fn[Q] Operation::name(self : Operation[Q]) -> String {
 
 ///|
 /// Return the gate of a direct unitary operation, including a bound phase.
-pub fn[Q] Operation::gate(self : Operation[Q]) -> Gate? {
+pub fn[Q] Operation::gate(self : Operation[Q]) -> &@gate.Gate? {
   match self {
     Gate(gate) => Some(gate)
     GlobalPhase(phase) => phase.gate()

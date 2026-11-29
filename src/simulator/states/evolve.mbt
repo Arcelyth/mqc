@@ -46,7 +46,7 @@ fn checked_unitary(
   operation : @circuit.Operation[Int32],
   targets : Array[Int32],
   shape : @maths.Shape,
-) -> @circuit.Gate raise StateError {
+) -> &@gate.Gate raise StateError {
   guard operation.gate() is Some(gate) else {
     raise InvalidGate("unsupported operation: " + operation.name())
   }

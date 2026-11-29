@@ -3,7 +3,7 @@ test "repeated measurements are grouped and counted by key" {
   let a = @circuit.QubitId(0U)
   let b = @circuit.QubitId(1U)
   let circuit = @circuit.Circuit::from_op([
-    @circuit.Instruction::new(Gate(@gates.x()), [a]),
+    @circuit.Instruction::new(Gate(@gate.StandardGate::X), [a]),
     @circuit.measure([a, b], key="pair"),
     @circuit.measure([b], key="flag"),
     @circuit.measure([b, a], key="pair"),

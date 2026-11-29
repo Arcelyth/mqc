@@ -33,7 +33,7 @@ fn assert_amplitudes(
 ///|
 test "dense kernel applies complex row order and its adjoint restores input" {
   let s = 1.0 / 2.0.sqrt()
-  let gate = @circuit.Gate::unitary("complex", [2U], [
+  let gate = @gate.UnitaryGate::unitary("complex", [2U], [
     @maths.Complex::from_real(s),
     @maths.Complex::new(0.0, s),
     @maths.Complex::from_real(s),
@@ -59,7 +59,7 @@ test "kernel output is independent of mutations to gate constructor inputs" {
     @maths.Complex::from_real(s),
     @maths.Complex::from_real(-s),
   ]
-  let gate = @circuit.Gate::unitary("H", shape, matrix)
+  let gate = @gate.UnitaryGate::unitary("H", shape, matrix)
   shape[0] = 3U
   matrix[0] = @maths.Complex::from_real(99.0)
   let exported = gate.dim()
@@ -83,7 +83,7 @@ test "monomial kernel preserves permutation phases, input ownership, and adjoint
     @maths.Complex::from_real(1.0),
     @maths.Complex::from_real(-1.0),
   ]
-  let gate = @circuit.Gate::monomial("cycle", shape, columns, phases)
+  let gate = @gate.UnitaryGate::monomial("cycle", shape, columns, phases)
   shape[0] = 2U
   columns[0] = 0
   phases[0] = @maths.Complex::from_real(0.0)
