@@ -1,34 +1,35 @@
 ///|
 /// One execution's result.
 struct ExperimentResult {
-  /// Display name of the submitted program.
-  program_name : String
+  /// Display name of the submitted circuit.
+  circuit_name : String
   /// Ordered input dimensions.
-  shape : @internal.Shape
+  shape : @maths.Shape
   /// Explicitly saved values from a successful experiment.
   outputs : ResultData
   /// Error cause when current experiment failed.
-  failure : @error.QError?
+  failure : Error?
 }
 
 ///|
-/// Record a successful execution of this program with its requested outputs.
-pub fn ExperimentResult::completed(
-  program : @circuit.Program,
+/// Record a successful circuit execution with its requested outputs.
+pub fn[Q : @circuit.Qid] ExperimentResult::completed(
+  circuit : @circuit.Circuit[Q],
   data : ResultData,
-) -> ExperimentResult {
+  name~ : String = "circuit",
+) -> ExperimentResult raise @maths.ShapeError {
   {
-    program_name: program.name(),
-    shape: program.shape(),
+    circuit_name: name,
+    shape: @maths.Shape::new(circuit.dim()),
     outputs: data,
     failure: None,
   }
 }
 
 ///|
-/// Return the input program's display name.
+/// Return the input circuit's display name.
 pub fn ExperimentResult::name(self : ExperimentResult) -> String {
-  self.program_name
+  self.circuit_name
 }
 
 ///|
@@ -59,19 +60,20 @@ pub fn ExperimentResult::data(self : ExperimentResult) -> ResultData {
 }
 
 ///|
-pub fn ExperimentResult::failed(
-  program : @circuit.Program,
-  error : @error.QError,
-) -> ExperimentResult {
+pub fn[Q : @circuit.Qid] ExperimentResult::failed(
+  circuit : @circuit.Circuit[Q],
+  error : Error,
+  name~ : String = "circuit",
+) -> ExperimentResult raise @maths.ShapeError {
   {
-    program_name: program.name(),
-    shape: program.shape(),
+    circuit_name: name,
+    shape: @maths.Shape::new(circuit.dim()),
     outputs: ResultData::new(),
     failure: Some(error),
   }
 }
 
 ///|
-pub fn ExperimentResult::error(self : ExperimentResult) -> @error.QError? {
+pub fn ExperimentResult::error(self : ExperimentResult) -> Error? {
   self.failure
 }

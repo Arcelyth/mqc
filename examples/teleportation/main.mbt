@@ -8,10 +8,9 @@ using @mqc {
   phase,
   measure,
   type Circuit,
-  type QubitId,
+  type Qubit,
   type StateVectorSimulator,
   type MeasurementCondition,
-  type QError,
 }
 
 ///|
@@ -20,10 +19,10 @@ fn main {
 }
 
 ///|
-fn teleport() -> Unit raise QError {
-  let input = QubitId(0UL)
-  let alice = QubitId(1UL)
-  let bob = QubitId(2UL)
+fn teleport() -> Unit raise {
+  let input = Qubit(0)
+  let alice = Qubit(1)
+  let bob = Qubit(2)
   let angle = 1.2
   let ph = 0.7
   let circuit = Circuit::from_op([
@@ -46,8 +45,8 @@ fn teleport() -> Unit raise QError {
     measure([bob], key="check"),
   ])
   let shots = 256
-  let records = StateVectorSimulator::new(seed=7UL).run(
-      circuit.compile(),
+  let records = StateVectorSimulator::new(seed=7).run(
+      circuit,
       repetitions=shots,
     ).records
   let counts = [0, 0, 0, 0]
@@ -56,7 +55,7 @@ fn teleport() -> Unit raise QError {
     let flip_bit = records.get(shot, 0, 1).unwrap()
     let check = records.get(shot, 0, 2).unwrap()
     if check != 0 {
-      raise QError::InvalidState("receiver check failed on shot \{shot}")
+      fail("receiver check failed on shot \{shot}")
     }
     counts[2 * phase_bit + flip_bit] += 1
   }

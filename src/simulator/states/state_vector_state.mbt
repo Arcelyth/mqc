@@ -10,12 +10,12 @@ struct StateVectorState {
 pub fn StateVectorState::new(
   dimensions : Array[UInt32],
   seed? : UInt64,
-) -> StateVectorState {
+) -> StateVectorState raise StateError {
   let vector = StateVector::zero(dimensions)
   {
     base: SimulationStateBase::new(seed?),
     vector,
-    strides: vector.shape.strides(),
+    strides: state_strides(vector.shape),
   }
 }
 
@@ -23,12 +23,12 @@ pub fn StateVectorState::new(
 pub fn StateVectorState::from_state(
   state : StateVector,
   seed? : UInt64,
-) -> StateVectorState raise @error.QError {
+) -> StateVectorState raise StateError {
   validate_norm(state)
   {
     base: SimulationStateBase::new(seed?),
     vector: { shape: state.shape, re: state.re.copy(), im: state.im.copy(), },
-    strides: state.shape.strides(),
+    strides: state_strides(state.shape),
   }
 }
 
@@ -67,7 +67,7 @@ pub fn StateVectorState::records(
 ///|
 pub fn StateVectorState::validate(
   self : StateVectorState,
-) -> Unit raise @error.QError {
+) -> Unit raise StateError {
   validate_norm(self.vector)
 }
 
@@ -76,19 +76,20 @@ pub fn StateVectorState::validate(
 pub fn StateVectorState::apply(
   self : StateVectorState,
   instruction : @circuit.Instruction[Int32],
-) -> Unit raise @error.QError {
+) -> Unit raise {
   check_instruction(instruction)
   guard self.base.dispatch(instruction, child => self.apply(child))
-    is Some((effect, targets)) else {
+    is Some(operation) else {
     return
   }
-  if effect.measurement_key() is Some(name) {
+  let targets = instruction.targets()
+  if operation is Measure(measurement) {
     self.validate()
-    self.measure(targets, name)
-  } else if effect.try_channel() is Some(channel) {
+    self.measure(targets, measurement.key())
+  } else if operation is Channel(channel) {
     self.apply_channel(channel, targets)
   } else {
-    execute_gate(self.vector, self.strides, effect, targets)
+    execute_gate(self.vector, self.strides, operation, targets)
   }
 }
 
@@ -110,48 +111,50 @@ pub fn StateVectorState::apply(
 /// $$
 pub fn StateVectorState::apply_channel(
   self : StateVectorState,
-  channel : @circuit.Channel,
+  channel : @qinfo.Channel,
   targets : Array[Int32],
-) -> Unit raise @error.QError {
+) -> Unit raise StateError {
   let state = self.vector
   check_target_shape(channel.shape(), targets, state.shape)
+  let wires = targets.rev()
   if channel.mixture_terms() is Some(terms) {
     let weights = terms.iter().map(term => term.0).collect()
     let index = sample_outcome(weights, self.base.draw())
-    apply_local(
+    let matrix = terms[index].1
+    @kernel.apply_local(
       state.re,
       state.im,
       state.shape,
       self.strides,
-      terms[index].1.kernel(),
-      targets,
+      @kernel.Kernel::dense(matrix),
+      wires,
     )
     return
   }
   let scratch = self.statevector()
-  let kernels = channel.kernels().collect()
+  let kernels = channel.kraus_operators().map(@kernel.Kernel::dense).collect()
   let weights = []
   for kernel in kernels {
     state.re[:].blit_to(scratch.re)
     state.im[:].blit_to(scratch.im)
-    apply_local(
+    @kernel.apply_local(
       scratch.re,
       scratch.im,
       state.shape,
       self.strides,
       kernel,
-      targets,
+      wires,
     )
     weights.push(scratch.norm_squared())
   }
   let outcome = sample_outcome(weights, self.base.draw())
-  apply_local(
+  @kernel.apply_local(
     state.re,
     state.im,
     state.shape,
     self.strides,
     kernels[outcome],
-    targets,
+    wires,
   )
   let norm = weights[outcome].sqrt()
   for i in 0..<state.re.length() {
@@ -165,7 +168,7 @@ fn StateVectorState::measure(
   self : StateVectorState,
   targets : Array[Int32],
   key : String,
-) -> Unit raise @error.QError {
+) -> Unit raise {
   let probabilities = self.vector.marginal_probabilities(targets)
   let outcome = sample_outcome(probabilities, self.base.draw())
   let digits = measurement_digits(self.vector.shape, targets, outcome)

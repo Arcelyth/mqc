@@ -9,7 +9,7 @@
 /// The real array stores the four amplitudes shown above. The imaginary array contains zeros.
 pub struct StateVector {
   /// Ordered wire dimensions.
-  shape : @internal.Shape
+  shape : @maths.Shape
   /// Real components of the state amplitudes.
   re : Array[Double]
   /// Imaginary components of the state amplitudes.
@@ -17,24 +17,21 @@ pub struct StateVector {
 }
 
 ///|
-pub fn StateVector::zero(dimensions : Array[UInt32]) -> StateVector {
-  let shape = @internal.Shape::new(dimensions)
-  let size = shape.size()
-  let re = Array::make(size, 0.0)
-  // Amplitude of |0> |00> ... is 1.
-  re[0] = 1.0
-  { shape, re, im: Array::make(size, 0.0), }
+pub fn StateVector::zero(
+  dimensions : Array[UInt32],
+) -> StateVector raise StateError {
+  StateVector::basis(dimensions, 0)
 }
 
 ///|
 pub fn StateVector::basis(
   dimensions : Array[UInt32],
   index : Int32,
-) -> StateVector raise @error.QError {
-  let shape = @internal.Shape::new(dimensions)
+) -> StateVector raise StateError {
+  let shape = state_shape(dimensions)
   let size = shape.size()
   if index < 0 || index >= size {
-    raise @error.QError::InvalidBasis(index)
+    raise InvalidBasis(index)
   }
   let re = Array::make(size, 0.0)
   re[index] = 1.0
@@ -49,29 +46,29 @@ pub fn StateVector::from_amplitudes(
   dimensions : Array[UInt32],
   amplitudes : Array[@maths.Complex],
   tolerance~ : Double = 1.0e-10,
-) -> StateVector raise @error.QError {
-  let shape = @internal.Shape::new(dimensions)
+) -> StateVector raise StateError {
+  let shape = state_shape(dimensions)
   let size = shape.size()
   if amplitudes.length() != size ||
     tolerance.is_nan() ||
     tolerance.is_inf() ||
     tolerance <= 0.0 ||
     tolerance > 1.0e-6 {
-    raise @error.QError::InvalidState("invalid amplitude count or tolerance")
+    raise InvalidState("invalid amplitude count or tolerance")
   }
   let mut norm = 0.0
   let mut correction = 0.0
   for amp in amplitudes {
     if !amp.is_finite() {
-      raise @error.QError::InvalidState("amplitudes must be finite")
+      raise InvalidState("amplitudes must be finite")
     }
-    let term = amp.norm_squared() - correction
+    let term = amp.abs_squared() - correction
     let next = norm + term
     correction = next - norm - term
     norm = next
   }
   if norm.is_nan() || norm.is_inf() || (norm - 1.0).abs() > tolerance {
-    raise @error.QError::InvalidState("amplitudes must have unit norm")
+    raise InvalidState("amplitudes must have unit norm")
   }
   let scale = 1.0 / norm.sqrt()
   {
@@ -101,9 +98,9 @@ pub fn StateVector::size(self : StateVector) -> Int32 {
 pub fn StateVector::amplitude(
   self : StateVector,
   index : Int32,
-) -> @maths.Complex raise @error.QError {
+) -> @maths.Complex raise StateError {
   if index < 0 || index >= self.re.length() {
-    raise @error.QError::InvalidBasis(index)
+    raise InvalidBasis(index)
   }
   { re: self.re[index], im: self.im[index], }
 }
@@ -153,9 +150,9 @@ pub fn StateVector::norm_squared(self : StateVector) -> Double {
 pub fn StateVector::inner_product(
   self : StateVector,
   other : StateVector,
-) -> @maths.Complex raise @error.QError {
+) -> @maths.Complex raise StateError {
   if self.shape != other.shape {
-    raise @error.QError::RegisterMismatch
+    raise RegisterMismatch
   }
   let mut re = 0.0
   let mut im = 0.0
@@ -176,7 +173,7 @@ pub fn StateVector::inner_product(
 pub fn StateVector::marginal_probabilities(
   self : StateVector,
   targets : Array[Int32],
-) -> Array[Double] raise @error.QError {
+) -> Array[Double] raise ShapeError {
   let size = self.shape.selected_size(targets)
   let prob = Array::make(size, 0.0)
   let corrections = Array::make(size, 0.0)

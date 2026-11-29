@@ -16,18 +16,18 @@ priv enum SamplingPlan {
 }
 
 ///|
-/// Analyze the program and determine its measurement sampling strategy.
+/// Determine the circuit's measurement sampling strategy.
 ///
 /// Returns the measured wires in instruction order and whether all
-/// measurements are terminal. A program with non-measurement instructions
+/// measurements are terminal. A circuit with non-measurement instructions
 /// after its first measurement requires independent execution for each shot.
 fn sampling_plan(
-  program : @circuit.Program,
+  instructions : ArrayView[@circuit.Instruction[Int32]],
   repetitions : Int32,
   sample_channels~ : Bool = false,
-) -> SamplingPlan raise @error.QError {
+) -> SamplingPlan raise SimulatorError {
   if repetitions < 0 {
-    raise @error.QError::InvalidState("repetitions must be nonnegative")
+    raise SimulatorError::InvalidState("repetitions must be nonnegative")
   }
 
   let targets : Array[Int32] = []
@@ -35,37 +35,39 @@ fn sampling_plan(
   let mut measuring = false
   let mut terminal = true
   let mut width = 0
-  for instruction in program.instructions() {
+  for instruction in instructions {
     let count = instruction.record_width()
     if count > 2147483647 - width {
-      raise @error.SizeLimit(2147483647)
+      raise SimulatorError::SizeLimit(2147483647)
     }
     width += count
   }
 
   if width == 0 {
-    raise @error.QError::InvalidState("run requires a measurement")
+    raise SimulatorError::InvalidState("run requires a measurement")
   }
   if repetitions > 2147483647 / width {
-    raise @error.QError::SizeLimit(2147483647)
+    raise SimulatorError::SizeLimit(2147483647)
   }
 
-  for instruction in program.instructions(expand_loops=true) {
-    guard instruction is Operation(op) && op.effect().try_conditional() is None else {
-      terminal = false
-      break
-    }
-    if op.effect().measurement_key() is Some(key) {
-      let wires = op.targets()
-      layout.get_or_init(key, () => []).push((targets.length(), wires.length()))
-      measuring = true
-      for wire in wires {
-        targets.push(wire)
+  for instruction in @circuit.expand_counted_loops(instructions.iter()) {
+    match instruction.operation() {
+      Measure(measurement) => {
+        let wires = instruction.qubits()
+        layout
+        .get_or_init(measurement.key(), () => [])
+        .push((targets.length(), wires.length()))
+        measuring = true
+        for wire in wires {
+          targets.push(wire)
+        }
       }
-    } else if measuring ||
-      (sample_channels && op.effect().try_channel() is Some(_)) {
-      terminal = false
-      break
+      Gate(_) | GlobalPhase(_) if !measuring => ()
+      Channel(_) if !measuring && !sample_channels => ()
+      _ => {
+        terminal = false
+        break
+      }
     }
   }
 
@@ -80,18 +82,17 @@ fn sampling_plan(
 /// Sample the final distribution without collapsing or rerunning the state.
 fn sample_terminal(
   probabilities : Array[Double],
-  program : @circuit.Program,
+  shape : @maths.Shape,
   targets : Array[Int32],
   layout : @states.MeasurementLayout,
   repetitions : Int32,
   random : @random.Rand,
-) -> SamplerResult {
+) -> SamplerResult raise @maths.ShapeError {
   let mut total = 0.0
   for i in 0..<probabilities.length() {
     total += probabilities[i]
     probabilities[i] = total
   }
-  let shape = program.shape()
   let strides = shape.strides()
   let records = @maths.Array3::make(repetitions, 1, targets.length(), 0)
   for shot in 0..<repetitions {
@@ -108,10 +109,7 @@ fn sample_terminal(
       )
     }
   }
-  {
-    records: { digits: records, layouts: [layout], },
-    params: ParamBinding::empty(),
-  }
+  { records: { digits: records, layouts: [layout], }, }
 }
 
 ///|
@@ -134,15 +132,16 @@ fn sample_basis(probabilities : Array[Double], draw : Double) -> Int32 {
 /// Restart execution for each shot when a measurement affects later gates.
 fn[S : SimulationState] sample_shots(
   engine : Simulator[S],
-  program : @circuit.Program,
+  dim : Array[UInt32],
+  instructions : ArrayView[@circuit.Instruction[Int32]],
   repetitions : Int32,
   width : Int32,
   measurement_layout : (S) -> @states.MeasurementLayout,
-) -> SamplerResult raise @error.QError {
+) -> SamplerResult raise {
   let records = @maths.Array3::make(repetitions, 1, width, 0)
   let layouts = []
   for shot in 0..<repetitions {
-    let trial = engine.simulate(program)
+    let trial = engine.execute_indexed(dim.copy(), instructions)
     layouts.push(measurement_layout(trial.state))
     for column in 0..<width {
       ignore(
@@ -150,5 +149,5 @@ fn[S : SimulationState] sample_shots(
       )
     }
   }
-  { records: { digits: records, layouts, }, params: ParamBinding::empty(), }
+  { records: { digits: records, layouts, }, }
 }

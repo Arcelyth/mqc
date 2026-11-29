@@ -1,21 +1,26 @@
 ///|
 test "state-vector simulator samples Bell correlations and returns a collapsed trial" {
-  let a = @circuit.QubitId(0UL)
-  let b = @circuit.QubitId(1UL)
+  let a = @circuit.QubitId(0U)
+  let b = @circuit.QubitId(1U)
   let circuit = @circuit.Circuit::from_op([
-    @circuit.Operation::new(@gates.h(), [a]),
-    @circuit.Operation::new(@gates.cnot(), [a, b]),
+    @circuit.Instruction::new(
+      Gate(@gate.Gate::standard(@gate.StandardGate::H)),
+      [a],
+    ),
+    @circuit.Instruction::new(
+      Gate(@gate.Gate::standard(@gate.StandardGate::CX)),
+      [a, b],
+    ),
     @circuit.measure([a, b]),
   ])
-  let program = circuit.compile()
   let simulator = @simulator.StateVectorSimulator::new(seed=67UL)
   let same_seed = @simulator.StateVectorSimulator::new(seed=67UL)
-  let samples = simulator.run(program, repetitions=100)
+  let samples = simulator.run(circuit, repetitions=100)
   assert_eq(samples.records.shape(), (100, 1, 2))
   // Check whether the random generator produces the same result for the same seed.
   assert_eq(
     samples.records.to_array(),
-    same_seed.run(program, repetitions=100).records.to_array(),
+    same_seed.run(circuit, repetitions=100).records.to_array(),
   )
 
   let mut zeros = 0
@@ -29,11 +34,11 @@ test "state-vector simulator samples Bell correlations and returns a collapsed t
   }
   assert_true(zeros > 0 && zeros < 100)
 
-  let trial = simulator.simulate(program)
+  let trial = simulator.simulate(circuit)
   assert_eq(trial.records.shape(), (1, 1, 2))
   assert_eq(
     trial.records.to_array(),
-    same_seed.simulate(program).records.to_array(),
+    same_seed.simulate(circuit).records.to_array(),
   )
   // Check the collapse: both need to be the same according to bell state.
   let outcome = trial.records.get(0, 0, 0).unwrap()
@@ -51,21 +56,26 @@ test "state-vector simulator samples Bell correlations and returns a collapsed t
 
 ///|
 test "gates after repeated measurements use the collapsed state in every shot" {
-  let q = @circuit.QubitId(0UL)
+  let q = @circuit.QubitId(0U)
   let circuit = @circuit.Circuit::from_op([
-    @circuit.Operation::new(@gates.h(), [q]),
+    @circuit.Instruction::new(
+      Gate(@gate.Gate::standard(@gate.StandardGate::H)),
+      [q],
+    ),
     @circuit.measure([q]),
-    @circuit.Operation::new(@gates.x(), [q]),
+    @circuit.Instruction::new(
+      Gate(@gate.Gate::standard(@gate.StandardGate::X)),
+      [q],
+    ),
     @circuit.measure([q]),
   ])
-  let program = circuit.compile()
   let simulator = @simulator.StateVectorSimulator::new(seed=19UL)
   let same_seed = @simulator.StateVectorSimulator::new(seed=19UL)
-  let samples = simulator.run(program, repetitions=64)
+  let samples = simulator.run(circuit, repetitions=64)
   assert_eq(samples.records.shape(), (64, 1, 2))
   assert_eq(
     samples.records.to_array(),
-    same_seed.run(program, repetitions=64).records.to_array(),
+    same_seed.run(circuit, repetitions=64).records.to_array(),
   )
 
   let mut zeros = 0
@@ -77,17 +87,17 @@ test "gates after repeated measurements use the collapsed state in every shot" {
     zeros += if before == 0 { 1 } else { 0 }
   }
   assert_true(zeros > 0 && zeros < 64)
-  let trial = simulator.simulate(program)
+  let trial = simulator.simulate(circuit)
   let last = trial.records.get(0, 0, 1).unwrap()
   assert_eq(trial.records.get(0, 0, 0), Some(1 - last))
   assert_true(
-    (trial.state.statevector().amplitude(last).norm_squared() - 1.0).abs() <
+    (trial.state.statevector().amplitude(last).abs_squared() - 1.0).abs() <
     1.0e-12,
   )
   // Since `evolve` is for fast path, it not support measurement.
-  let unsupported_fast_path = Ok(@states.evolve(program)) catch {
+  let unsupported_fast_path = Ok(@states.evolve(circuit)) catch {
     error => Err(error)
   }
-  assert_true(unsupported_fast_path is Err(@error.QError::InvalidState(_)))
-  assert_eq(simulator.run(program, repetitions=0).records.shape(), (0, 1, 2))
+  assert_true(unsupported_fast_path is Err(@states.StateError::InvalidState(_)))
+  assert_eq(simulator.run(circuit, repetitions=0).records.shape(), (0, 1, 2))
 }

@@ -13,22 +13,22 @@ test "pure density matrices preserve complex coherence and Hermitian symmetry" {
   // Entries are returned in row-major order.
   let r = 1.0 / 2.0.sqrt()
   let state = @states.StateVector::from_amplitudes([2U], [
-    @maths.Complex::real(r),
+    @maths.Complex::from_real(r),
     @maths.Complex::new(0.0, r),
   ])
   let matrix = @states.DensityMatrix::from_state(state)
   let expected = [
-    @maths.Complex::real(0.5),
+    @maths.Complex::from_real(0.5),
     @maths.Complex::new(0.0, -0.5),
     @maths.Complex::new(0.0, 0.5),
-    @maths.Complex::real(0.5),
+    @maths.Complex::from_real(0.5),
   ]
   for i, entry in matrix.entries() {
     assert_density_close(entry.re, expected[i].re)
     assert_density_close(entry.im, expected[i].im)
   }
   // Hermitian symmetry requires rho[1, 0] = conjugate(rho[0, 1]).
-  assert_eq(matrix.entry(1, 0), matrix.entry(0, 1).conjugate())
+  assert_eq(matrix.entry(1, 0), matrix.entry(0, 1).conj())
   // The diagonal sums to one, and a pure state has trace(rho^2) = 1.
   assert_density_close(matrix.trace(), 1.0)
   assert_density_close(matrix.purity(), 1.0)
@@ -47,7 +47,7 @@ test "nonorthogonal pure states produce a mixed density matrix" {
   //         [ 0.375i   0.375 ]
   let r = 1.0 / 2.0.sqrt()
   let plus_i = @states.StateVector::from_amplitudes([2U], [
-    @maths.Complex::real(r),
+    @maths.Complex::from_real(r),
     @maths.Complex::new(0.0, r),
   ])
   let matrix = @states.DensityMatrix::from_mixture(
@@ -58,7 +58,7 @@ test "nonorthogonal pure states produce a mixed density matrix" {
   assert_density_close(matrix.entry(1, 1).re, 0.375)
   assert_density_close(matrix.entry(0, 1).re, 0.0)
   assert_density_close(matrix.entry(0, 1).im, -0.375)
-  assert_eq(matrix.entry(1, 0), matrix.entry(0, 1).conjugate())
+  assert_eq(matrix.entry(1, 0), matrix.entry(0, 1).conj())
   assert_density_close(matrix.trace(), 1.0)
   // Purity = 0.625^2 + 0.375^2 + 2 * 0.375^2 = 0.8125, below one.
   assert_density_close(matrix.purity(), 0.8125)

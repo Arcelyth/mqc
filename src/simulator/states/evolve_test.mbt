@@ -1,17 +1,26 @@
 ///|
 test "evolve preserves phase and target order before terminal measurements" {
-  let a = @circuit.QuditId::new(0UL, 2U)
-  let spectator = @circuit.QuditId::new(1UL, 3U)
-  let b = @circuit.QuditId::new(2UL, 2U)
+  let a = @circuit.QuditId::new(0U, 2U)
+  let spectator = @circuit.QuditId::new(1U, 3U)
+  let b = @circuit.QuditId::new(2U, 2U)
   let circuit = @circuit.Circuit::new([a, spectator, b])
   circuit.extend_ops([
-    @circuit.Operation::new(@gates.h(), [b]),
-    @circuit.Operation::new(@gates.cnot(), [b, a]),
-    @circuit.Operation::new(@gates.s(), [a]),
+    @circuit.Instruction::new(
+      Gate(@gate.Gate::standard(@gate.StandardGate::H)),
+      [b],
+    ),
+    @circuit.Instruction::new(
+      Gate(@gate.Gate::standard(@gate.StandardGate::CX)),
+      [b, a],
+    ),
+    @circuit.Instruction::new(
+      Gate(@gate.Gate::standard(@gate.StandardGate::S)),
+      [a],
+    ),
     @circuit.measure([b, a]),
   ])
   // In wire order [a, spectator, b], the state is (|000> + i|101>) / sqrt(2).
-  let state = @states.evolve(circuit.compile())
+  let state = @states.evolve(circuit)
   assert_eq(state.dim(), [2U, 3U, 2U])
   let amplitudes = state.amplitudes()
   assert_eq(amplitudes.length(), 12)

@@ -1,11 +1,100 @@
 ///|
-/// A circuit instruction uses logical wire IDs before compilation and integer
-/// wire indices afterwards. Only a quantum operation has target wires.
-pub enum Instruction[Q] {
-  Operation(Operation[Q])
-  IfElse(IfElse[Q])
-  ForLoop(ForLoop[Q])
-  WhileLoop(WhileLoop[Q])
+/// A circuit instruction pairs an operation with its ordered operands.
+/// Quantum operands are logical wires or circuit-local wire indices.
+struct Instruction[Q] {
+  operation : Operation[Q]
+  qubits : ReadOnlyArray[Q]
+  clbits : ReadOnlyArray[ClbitId]
+}
+
+///|
+/// Bind a quantum operation to its operands. Circuit block methods bind
+/// control flow and register all of the wires used by its body.
+pub fn[Q : Qid] Instruction::new(
+  operation : Operation[Q],
+  qubits : Array[Q],
+  clbits~ : Array[ClbitId] = [],
+) -> Instruction[Q] raise CircuitError {
+  let shape = match operation {
+    Gate(gate) => gate.shape()
+    Channel(channel) => channel.shape()
+    Measure(measurement) => measurement.shape
+    GlobalPhase(_) => try! @maths.Shape::new([])
+    ControlFlow(_) =>
+      raise InvalidState("add control flow with a circuit block method")
+  }
+  if shape.length() != qubits.length() {
+    raise TargetCount(shape.length(), qubits.length())
+  }
+  let seen = Map([])
+  for i, q in qubits {
+    if seen.contains(q) {
+      raise DuplicateQid(i)
+    }
+    seen[q] = ()
+    let dimension = q.dim()
+    if dimension != shape[i] {
+      raise DimensionMismatch(i, shape[i], dimension)
+    }
+    if dimension < 2U {
+      raise InvalidDimension(dimension)
+    }
+  }
+  {
+    operation,
+    qubits: ReadOnlyArray::from_array(qubits[:]),
+    clbits: ReadOnlyArray::from_array(clbits[:]),
+  }
+}
+
+///|
+pub fn[Q] Instruction::operation(self : Instruction[Q]) -> Operation[Q] {
+  self.operation
+}
+
+///|
+pub fn[Q] Instruction::qubits(self : Instruction[Q]) -> ReadOnlyArray[Q] {
+  self.qubits
+}
+
+///|
+pub fn[Q] Instruction::clbits(self : Instruction[Q]) -> ReadOnlyArray[ClbitId] {
+  self.clbits
+}
+
+///|
+/// Return a copy of the quantum operands in operation order.
+pub fn[Q] Instruction::targets(self : Instruction[Q]) -> Array[Q] {
+  self.qubits[:].to_owned()
+}
+
+///|
+/// Return the gate of a direct unitary instruction, including a bound phase.
+pub fn[Q] Instruction::gate(self : Instruction[Q]) -> @gate.Gate? {
+  self.operation.gate()
+}
+
+///|
+/// Execute this instruction only when the condition holds. Chained guards
+/// evaluate in the order they were attached.
+pub fn[Q] Instruction::when(
+  self : Instruction[Q],
+  condition : &Condition,
+) -> Instruction[Q] raise CircuitError {
+  match self.operation {
+    Measure(_) =>
+      raise InvalidCondition("measurements must execute on every shot")
+    ControlFlow(IfElse(_) | ForLoop(_) | WhileLoop(_)) =>
+      raise InvalidCondition(
+        "use a conditional branch around a control-flow block",
+      )
+    _ => { ..self, operation: ControlFlow(Guarded(condition, self.operation)), }
+  }
+}
+
+///|
+pub impl[Q : Debug] Debug for Instruction[Q] with fn to_repr(self) {
+  Debug::to_repr((self.operation.name(), self.qubits))
 }
 
 ///|
@@ -13,52 +102,127 @@ fn[Q, R] Instruction::map_wires(
   self : Instruction[Q],
   map : (Q) -> R,
 ) -> Instruction[R] {
-  match self {
-    Operation(op) => Operation({ effect: op.effect, wires: op.wires.map(map), })
-    WhileLoop(block) =>
-      WhileLoop({
-        condition: block.condition,
-        max_iterations: block.max_iterations,
-        body: map_instructions(block.body, map),
-        names: block.names,
-        width: block.width,
-      })
-    ForLoop(block) =>
-      ForLoop({
-        count: block.count,
-        body: map_instructions(block.body, map),
-        names: block.names,
-        width: block.width,
-      })
-    IfElse(branch) =>
-      IfElse({
-        condition: branch.condition,
-        on_true: map_instructions(branch.on_true, map),
-        on_false: map_instructions(branch.on_false, map),
-        names: branch.names,
-        width: branch.width,
-      })
+  {
+    operation: self.operation.map_wires(map),
+    qubits: self.qubits.map(map),
+    clbits: self.clbits,
   }
 }
 
 ///|
 fn[Q, R] map_instructions(
-  body : @vector.Vector[Instruction[Q]],
+  body : Array[Instruction[Q]],
   map : (Q) -> R,
-) -> @vector.Vector[Instruction[R]] {
-  let mut result = @vector.Vector::new()
-  for instruction in body {
-    result = result.push(instruction.map_wires(map))
-  }
-  result
+) -> Array[Instruction[R]] {
+  body.map(instruction => instruction.map_wires(map))
 }
 
 ///|
 pub fn[Q] Instruction::parameters(self : Instruction[Q]) -> Array[String] {
-  match self {
-    Operation(op) => op.effect.parameters()
-    WhileLoop(block) => block.names.copy()
-    ForLoop(block) => block.names.copy()
-    IfElse(branch) => branch.names.copy()
+  self.operation.parameters()
+}
+
+///|
+fn[Q] Instruction::parameter_symbols(self : Instruction[Q]) -> Array[Parameter] {
+  self.operation.parameter_symbols()
+}
+
+///|
+fn[Q] Instruction::assign_parameters(
+  self : Instruction[Q],
+  bindings : Map[Parameter, ParamExpr],
+) -> Instruction[Q] raise {
+  { ..self, operation: self.operation.assign_parameters(bindings), }
+}
+
+///|
+fn[Q] assign_instructions(
+  body : Array[Instruction[Q]],
+  bindings : Map[Parameter, ParamExpr],
+) -> Array[Instruction[Q]] raise {
+  body.map(instruction => {
+    if instruction
+      .parameter_symbols()
+      .iter()
+      .any(param => bindings.contains(param)) {
+      instruction.assign_parameters(bindings)
+    } else {
+      instruction
+    }
+  })
+}
+
+///|
+fn[Q] instruction_parameter_names(
+  instructions : Iter[Instruction[Q]],
+) -> Array[String] {
+  let mut names = @hashset.empty()
+  for instruction in instructions {
+    for name in instruction.parameters() {
+      names = names.insert(name)
+    }
+  }
+  let ordered = names.iter().collect()
+  ordered.sort_by(String::lexical_compare)
+  ordered
+}
+
+///|
+/// Number of columns this instruction occupies in a shot.
+/// A branch reserves space for the wider arm.
+pub fn[Q] Instruction::record_width(self : Instruction[Q]) -> Int32 {
+  match self.operation {
+    ControlFlow(WhileLoop(block)) => block.width
+    ControlFlow(ForLoop(block)) => block.width
+    ControlFlow(IfElse(branch)) => branch.width
+    Measure(_) => self.qubits.length()
+    Gate(_) | Channel(_) | GlobalPhase(_) | ControlFlow(Guarded(_, _)) => 0
   }
 }
+
+///|
+fn[Q : Qid] Instruction::draw_column(
+  self : Instruction[Q],
+  rows : Array[StringBuilder],
+  wires : Registry[Q],
+) -> Unit {
+  let (label, measurement) = match self.operation {
+    Measure(measurement) => ("M(\{measurement.key.escape()})", true)
+    _ => (self.operation.name(), false)
+  }
+  let symbols : Map[Int32, String] = Map([])
+  let mut width = label.length()
+  for index, wire in self.qubits {
+    let symbol = if index == 0 {
+      label
+    } else if measurement {
+      "M"
+    } else {
+      "#\{index + 1}"
+    }
+    symbols[wires.index(wire)] = symbol
+    width = width.max(symbol.length())
+  }
+  for wire, row in rows {
+    row.write_string(symbols.get_or_default(wire, "").pad_end(width + 3, '─'))
+  }
+}
+
+///|
+/// Yield each counted loop iteration in execution order.
+pub fn expand_counted_loops(
+  body : Iter[Instruction[Int32]],
+) -> Iter[Instruction[Int32]] {
+  body.flat_map(instruction => {
+    match instruction.operation {
+      ControlFlow(ForLoop(block)) =>
+        Iter::repeat(block)
+        .take(block.count)
+        .flat_map(b => expand_counted_loops(b.body.iter()))
+      _ => Iter::singleton(instruction)
+    }
+  })
+}
+
+///|
+pub extend Instruction with Debug::{to_repr}

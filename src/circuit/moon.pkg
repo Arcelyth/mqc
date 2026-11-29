@@ -1,8 +1,8 @@
 import {
-  "Arcelyth/mqc/error",
   "Arcelyth/mqc/maths",
-  "Arcelyth/mqc/internal",
-  "Arcelyth/mqc/circuit/kernel",
-  "moonbitlang/core/immut/vector",
+  "Arcelyth/mqc/qinfo",
+  "Arcelyth/mqc/gate",
+  "Arcelyth/mqc/circuit/parameter",
   "moonbitlang/core/immut/hashset",
+  "moonbitlang/core/immut/hashmap",
 }

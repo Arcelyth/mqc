@@ -1,82 +1,112 @@
 ///|
 pub fn[Q : @circuit.Qid] i(
   target : Q,
-) -> @circuit.Operation[Q] raise @error.QError {
-  @circuit.Operation::new(@gates.i(), [target])
+) -> @circuit.Instruction[Q] raise @circuit.CircuitError {
+  @circuit.Instruction::new(Gate(@gate.Gate::standard(@gate.StandardGate::I)), [
+    target,
+  ])
 }
 
 ///|
 pub fn[Q : @circuit.Qid] x(
   target : Q,
-) -> @circuit.Operation[Q] raise @error.QError {
-  @circuit.Operation::new(@gates.x(), [target])
+) -> @circuit.Instruction[Q] raise @circuit.CircuitError {
+  @circuit.Instruction::new(Gate(@gate.Gate::standard(@gate.StandardGate::X)), [
+    target,
+  ])
 }
 
 ///|
 pub fn[Q : @circuit.Qid] y(
   target : Q,
-) -> @circuit.Operation[Q] raise @error.QError {
-  @circuit.Operation::new(@gates.y(), [target])
+) -> @circuit.Instruction[Q] raise @circuit.CircuitError {
+  @circuit.Instruction::new(Gate(@gate.Gate::standard(@gate.StandardGate::Y)), [
+    target,
+  ])
 }
 
 ///|
 pub fn[Q : @circuit.Qid] z(
   target : Q,
-) -> @circuit.Operation[Q] raise @error.QError {
-  @circuit.Operation::new(@gates.z(), [target])
+) -> @circuit.Instruction[Q] raise @circuit.CircuitError {
+  @circuit.Instruction::new(Gate(@gate.Gate::standard(@gate.StandardGate::Z)), [
+    target,
+  ])
 }
 
 ///|
 pub fn[Q : @circuit.Qid] h(
   target : Q,
-) -> @circuit.Operation[Q] raise @error.QError {
-  @circuit.Operation::new(@gates.h(), [target])
+) -> @circuit.Instruction[Q] raise @circuit.CircuitError {
+  @circuit.Instruction::new(Gate(@gate.Gate::standard(@gate.StandardGate::H)), [
+    target,
+  ])
 }
 
 ///|
 pub fn[Q : @circuit.Qid] s(
   target : Q,
-) -> @circuit.Operation[Q] raise @error.QError {
-  @circuit.Operation::new(@gates.s(), [target])
+) -> @circuit.Instruction[Q] raise @circuit.CircuitError {
+  @circuit.Instruction::new(Gate(@gate.Gate::standard(@gate.StandardGate::S)), [
+    target,
+  ])
 }
 
 ///|
 pub fn[Q : @circuit.Qid] t(
   target : Q,
-) -> @circuit.Operation[Q] raise @error.QError {
-  @circuit.Operation::new(@gates.t(), [target])
+) -> @circuit.Instruction[Q] raise @circuit.CircuitError {
+  @circuit.Instruction::new(Gate(@gate.Gate::standard(@gate.StandardGate::T)), [
+    target,
+  ])
 }
 
 ///|
 pub fn[Q : @circuit.Qid] rx(
   angle : Double,
   target : Q,
-) -> @circuit.Operation[Q] raise @error.QError {
-  @circuit.Operation::new(@gates.rx(angle), [target])
+) -> @circuit.Instruction[Q] raise {
+  check_angle(angle)
+  @circuit.Instruction::new(
+    Gate(@gate.Gate::standard(@gate.StandardGate::RX(angle))),
+    [target],
+  )
 }
 
 ///|
 pub fn[Q : @circuit.Qid] ry(
   angle : Double,
   target : Q,
-) -> @circuit.Operation[Q] raise @error.QError {
-  @circuit.Operation::new(@gates.ry(angle), [target])
+) -> @circuit.Instruction[Q] raise {
+  check_angle(angle)
+  @circuit.Instruction::new(
+    Gate(@gate.Gate::standard(@gate.StandardGate::RY(angle))),
+    [target],
+  )
 }
 
 ///|
 pub fn[Q : @circuit.Qid] rz(
   angle : Double,
   target : Q,
-) -> @circuit.Operation[Q] raise @error.QError {
-  @circuit.Operation::new(@gates.rz(angle), [target])
+) -> @circuit.Instruction[Q] raise {
+  check_angle(angle)
+  @circuit.Instruction::new(
+    Gate(@gate.Gate::standard(@gate.StandardGate::RZ(angle))),
+    [target],
+  )
 }
 
 ///|
 pub fn[Q : @circuit.Qid] phase(
   angle : Double,
   target : Q,
-) -> @circuit.Operation[Q] raise @error.QError {
-  @circuit.Operation::new(@gates.phase(angle), [target])
+) -> @circuit.Instruction[Q] raise {
+  check_angle(angle)
+  @circuit.Instruction::new(
+    Gate(@gate.Gate::standard(@gate.StandardGate::Phase(angle))),
+    [target],
+  )
 }
 
 ///|
@@ -84,47 +114,66 @@ pub fn[Q : @circuit.Qid] phase(
 pub fn[Q : @circuit.Qid] cnot(
   control : Q,
   target : Q,
-) -> @circuit.Operation[Q] raise @error.QError {
-  @circuit.Operation::new(@gates.cnot(), [control, target])
+) -> @circuit.Instruction[Q] raise @circuit.CircuitError {
+  @circuit.Instruction::new(
+    Gate(@gate.Gate::standard(@gate.StandardGate::CX)),
+    [control, target],
+  )
 }
 
 ///|
 pub fn[Q : @circuit.Qid] cy(
   control : Q,
   target : Q,
-) -> @circuit.Operation[Q] raise @error.QError {
-  @circuit.Operation::new(@gates.cy(), [control, target])
+) -> @circuit.Instruction[Q] raise @circuit.CircuitError {
+  @circuit.Instruction::new(
+    Gate(@gate.Gate::standard(@gate.StandardGate::CY)),
+    [control, target],
+  )
 }
 
 ///|
 pub fn[Q : @circuit.Qid] cz(
   first : Q,
   second : Q,
-) -> @circuit.Operation[Q] raise @error.QError {
-  @circuit.Operation::new(@gates.cz(), [first, second])
+) -> @circuit.Instruction[Q] raise @circuit.CircuitError {
+  @circuit.Instruction::new(
+    Gate(@gate.Gate::standard(@gate.StandardGate::CZ)),
+    [first, second],
+  )
 }
 
 ///|
 pub fn[Q : @circuit.Qid] swap(
   first : Q,
   second : Q,
-) -> @circuit.Operation[Q] raise @error.QError {
-  @circuit.Operation::new(@gates.swap(), [first, second])
+) -> @circuit.Instruction[Q] raise @circuit.CircuitError {
+  @circuit.Instruction::new(
+    Gate(@gate.Gate::standard(@gate.StandardGate::Swap)),
+    [first, second],
+  )
 }
 
 ///|
 pub fn[Q : @circuit.Qid] measure(
   targets : Array[Q],
   key~ : String = "m",
-) -> @circuit.Operation[Q] raise @error.QError {
+) -> @circuit.Instruction[Q] raise {
   @circuit.measure(targets, key~)
 }
 
 ///|
 /// Reset the target qubit or qudit to its ground state.
 /// The wire can be used again by later operations in the same circuit.
-pub fn[Q : @circuit.Qid] reset(
-  target : Q,
-) -> @circuit.Operation[Q] raise @error.QError {
-  @circuit.Operation::new(@circuit.Channel::reset(target.dim()), [target])
+pub fn[Q : @circuit.Qid] reset(target : Q) -> @circuit.Instruction[Q] raise {
+  @circuit.Instruction::new(Channel(@qinfo.Channel::reset(target.dim())), [
+    target,
+  ])
+}
+
+///|
+fn check_angle(angle : Double) -> Unit raise @gate.GateError {
+  if !angle.is_finite() {
+    raise InvalidAngle("angle must be finite")
+  }
 }

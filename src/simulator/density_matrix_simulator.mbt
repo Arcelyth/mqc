@@ -29,45 +29,46 @@ pub fn DensityMatrixSimulator::name(self : DensityMatrixSimulator) -> String {
 
 ///|
 /// Execute one trial, optionally starting from a copy of a supplied mixed state.
-pub fn DensityMatrixSimulator::simulate(
+pub fn[Q : @circuit.Qid] DensityMatrixSimulator::simulate(
   self : DensityMatrixSimulator,
-  program : @circuit.Program,
+  circuit : @circuit.Circuit[Q],
   initial_state? : DensityMatrixState,
-) -> TrialResult[DensityMatrixState] raise @error.QError {
-  self.engine.simulate(program, initial_state?)
+) -> TrialResult[DensityMatrixState] raise {
+  self.engine.simulate(circuit, initial_state?)
 }
 
 ///|
-pub fn DensityMatrixSimulator::simulate_steps(
+pub fn[Q : @circuit.Qid] DensityMatrixSimulator::simulate_steps(
   self : DensityMatrixSimulator,
-  program : @circuit.Program,
-  visit : (StepResult[DensityMatrixState]) -> Unit raise @error.QError,
+  circuit : @circuit.Circuit[Q],
+  visit : (StepResult[DensityMatrixState]) -> Unit raise,
   initial_state? : DensityMatrixState,
-) -> TrialResult[DensityMatrixState] raise @error.QError {
-  self.engine.simulate_steps(program, visit, initial_state?)
+) -> TrialResult[DensityMatrixState] raise {
+  self.engine.simulate_steps(circuit, visit, initial_state?)
 }
 
 ///|
-pub fn DensityMatrixSimulator::simulate_batch(
+pub fn[Q : @circuit.Qid] DensityMatrixSimulator::simulate_batch(
   self : DensityMatrixSimulator,
-  programs : Array[@circuit.Program],
-) -> Array[Result[TrialResult[DensityMatrixState], @error.QError]] {
-  self.engine.simulate_batch(programs)
+  circuits : Array[@circuit.Circuit[Q]],
+) -> Array[Result[TrialResult[DensityMatrixState], Error]] {
+  self.engine.simulate_batch(circuits)
 }
 
 ///|
 /// Terminal measurements reuse one final distribution. Other circuits run once per shot.
 pub impl Sampler for DensityMatrixSimulator with fn run(
   self,
-  program,
+  circuit,
   repetitions?,
-) -> SamplerResult raise @error.QError {
+) -> SamplerResult raise {
   let repetitions = repetitions.unwrap_or(1)
-  match sampling_plan(program, repetitions) {
+  let (shape, instructions) = simulation_input(circuit)
+  match sampling_plan(instructions[:], repetitions) {
     Terminal(targets, layout) =>
       sample_terminal(
-        density_terminal_probabilities(program),
-        program,
+        density_terminal_probabilities(shape.to_array(), instructions[:]),
+        shape,
         targets,
         layout,
         repetitions,
@@ -76,7 +77,8 @@ pub impl Sampler for DensityMatrixSimulator with fn run(
     Shots(width) =>
       sample_shots(
         self.engine,
-        program,
+        shape.to_array(),
+        instructions[:],
         repetitions,
         width,
         DensityMatrixState::measurement_layout,
@@ -87,15 +89,12 @@ pub impl Sampler for DensityMatrixSimulator with fn run(
 ///|
 /// Evolve the density matrix without collapsing terminal measurements or drawing randomness.
 fn density_terminal_probabilities(
-  program : @circuit.Program,
-) -> Array[Double] raise @error.QError {
-  let state = DensityMatrixState::new(program.dim(), seed=0UL)
-  for instruction in program.instructions(expand_loops=true) {
-    if instruction is Operation(op) && op.effect().measurement_key() is Some(_) {
-      if !op.effect().parameters().is_empty() {
-        raise @error.InvalidState("unbound parameters are not supported")
-      }
-    } else {
+  dimensions : Array[UInt32],
+  instructions : ArrayView[@circuit.Instruction[Int32]],
+) -> Array[Double] raise {
+  let state = DensityMatrixState::new(dimensions, seed=0UL)
+  for instruction in @circuit.expand_counted_loops(instructions.iter()) {
+    if !(instruction.operation() is Measure(_)) {
       state.apply(instruction)
     }
   }

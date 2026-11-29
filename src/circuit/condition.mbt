@@ -3,7 +3,7 @@
 /// Implement this trait to compare digits across keys 
 /// or to supply a different rule for selecting a branch.
 pub(open) trait Condition {
-  fn evaluate(Self, &MeasurementRecord) -> Bool raise @error.QError
+  fn evaluate(Self, &MeasurementRecord) -> Bool raise CircuitError
   fn name(Self) -> String = _
 }
 
@@ -57,45 +57,4 @@ impl Condition for ChainedCondition with fn evaluate(self, record) {
 }
 
 ///|
-/// Execute the inner effect only when the measurement satisfies the condition.
-pub struct ConditionalEffect {
-  inner : &Effect
-  condition : &Condition
-}
-
-///|
-pub impl Effect for ConditionalEffect with fn name(self) {
-  self.inner.name() + " when " + self.condition.name()
-}
-
-///|
-pub impl Effect for ConditionalEffect with fn dim(self) {
-  self.inner.dim()
-}
-
-///|
-pub impl Effect for ConditionalEffect with fn parameters(self) {
-  self.inner.parameters()
-}
-
-///|
-pub impl Effect for ConditionalEffect with fn try_conditional(self) {
-  Some(self)
-}
-
-///|
 pub extend MeasurementCondition with Condition::{name, evaluate}
-
-///|
-pub extend ConditionalEffect with Effect::{
-  name,
-  dim,
-  arity,
-  measurement_key,
-  try_conditional,
-  try_unitary,
-  try_channel,
-  try_decompose,
-  try_adjoint,
-  parameters,
-}

@@ -5,24 +5,27 @@ struct DensityMatrixState {
   /// Current density matrix.
   matrix : DensityMatrix
   /// Row wire dimensions followed by column wire dimensions.
-  tensor_shape : @internal.Shape
+  tensor_shape : @maths.Shape
   /// Steps between adjacent wire digits in the flattened matrix.
   tensor_strides : Array[Int32]
 }
 
 ///|
-fn density_state(matrix : DensityMatrix, seed : UInt64?) -> DensityMatrixState {
+fn density_state(
+  matrix : DensityMatrix,
+  seed : UInt64?,
+) -> DensityMatrixState raise StateError {
   let dimensions = matrix.dim()
   let doubled = dimensions.copy()
   for dimension in dimensions {
     doubled.push(dimension)
   }
-  let tensor_shape = @internal.Shape::new(doubled)
+  let tensor_shape = state_shape(doubled)
   {
     base: SimulationStateBase::new(seed?),
     matrix,
     tensor_shape,
-    tensor_strides: tensor_shape.strides(),
+    tensor_strides: state_strides(tensor_shape),
   }
 }
 
@@ -30,7 +33,7 @@ fn density_state(matrix : DensityMatrix, seed : UInt64?) -> DensityMatrixState {
 pub fn DensityMatrixState::new(
   dimensions : Array[UInt32],
   seed? : UInt64,
-) -> DensityMatrixState raise @error.QError {
+) -> DensityMatrixState raise StateError {
   density_state(DensityMatrix::zero(dimensions), seed)
 }
 
@@ -38,7 +41,7 @@ pub fn DensityMatrixState::new(
 pub fn DensityMatrixState::from_density(
   matrix : DensityMatrix,
   seed? : UInt64,
-) -> DensityMatrixState raise @error.QError {
+) -> DensityMatrixState raise StateError {
   validate_density(matrix)
   density_state(matrix.copy(), seed)
 }
@@ -85,7 +88,7 @@ pub fn DensityMatrixState::records(
 ///|
 pub fn DensityMatrixState::validate(
   self : DensityMatrixState,
-) -> Unit raise @error.QError {
+) -> Unit raise StateError {
   validate_density(self.matrix)
 }
 
@@ -100,46 +103,50 @@ pub fn DensityMatrixState::validate(
 pub fn DensityMatrixState::apply(
   self : DensityMatrixState,
   instruction : @circuit.Instruction[Int32],
-) -> Unit raise @error.QError {
+) -> Unit raise {
   check_instruction(instruction)
   guard self.base.dispatch(instruction, child => self.apply(child))
-    is Some((effect, targets)) else {
+    is Some(operation) else {
     return
   }
-  if effect.measurement_key() is Some(name) {
+  let targets = instruction.targets()
+  if operation is Measure(measurement) {
     self.validate()
-    self.measure(targets, name)
+    self.measure(targets, measurement.key())
     return
   }
-  let columns = targets.map(wire => wire + self.matrix.shape.length())
-  if effect.try_channel() is Some(channel) {
+  if operation is Channel(channel) {
     check_target_shape(channel.shape(), targets, self.matrix.shape)
-    apply_local(
+    let wires = targets.rev()
+    let columns = wires.map(wire => wire + self.matrix.shape.length())
+    @kernel.apply_local(
       self.matrix.re,
       self.matrix.im,
       self.tensor_shape,
       self.tensor_strides,
-      @qinfo.kraus_map(channel),
-      targets + columns,
+      @kernel.Kernel::from_channel(channel),
+      wires + columns,
     )
     return
   }
-  let gate = checked_unitary(effect, targets, self.matrix.shape)
-  apply_local(
+  let columns = targets.map(wire => wire + self.matrix.shape.length())
+  let gate = checked_unitary(operation, targets, self.matrix.shape)
+  let kernel = @kernel.Kernel::from_gate(gate)
+  @kernel.apply_local(
     self.matrix.re,
     self.matrix.im,
     self.tensor_shape,
     self.tensor_strides,
-    gate.kernel(),
+    kernel,
     targets,
   )
   // Applying the conjugate kernel to column digits gives right multiplication by U-adjoint.
-  apply_local(
+  @kernel.apply_local(
     self.matrix.re,
     self.matrix.im,
     self.tensor_shape,
     self.tensor_strides,
-    gate.kernel(),
+    kernel,
     columns,
     conjugate=true,
   )
@@ -150,7 +157,7 @@ fn DensityMatrixState::measure(
   self : DensityMatrixState,
   targets : Array[Int32],
   key : String,
-) -> Unit raise @error.QError {
+) -> Unit raise {
   let probabilities = self.matrix.marginal_probabilities(targets)
   let outcome = sample_outcome(probabilities, self.base.draw())
   self.collapse_measurement(targets, outcome, probabilities[outcome])
@@ -203,15 +210,15 @@ fn DensityMatrixState::measurement_index(
 
 ///|
 /// Physical constructors check positivity. Evolution checks finite entries, trace, and symmetry.
-fn validate_density(matrix : DensityMatrix) -> Unit raise @error.QError {
+fn validate_density(matrix : DensityMatrix) -> Unit raise StateError {
   let size = matrix.size()
   let trace = matrix.trace()
   if trace.is_nan() || trace.is_inf() || (trace - 1.0).abs() > 1.0e-6 {
-    raise @error.InvalidState("density matrix must have unit trace")
+    raise InvalidState("density matrix must have unit trace")
   }
   for row in 0..<size {
     if matrix.re[row * size + row] < -1.0e-10 {
-      raise @error.InvalidState("density matrix has a negative probability")
+      raise InvalidState("density matrix has a negative probability")
     }
     for column in 0..<size {
       let index = row * size + column
@@ -220,7 +227,7 @@ fn validate_density(matrix : DensityMatrix) -> Unit raise @error.QError {
       if !value.is_finite() ||
         (value.re - matrix.re[other]).abs() > 1.0e-6 ||
         (value.im + matrix.im[other]).abs() > 1.0e-6 {
-        raise @error.InvalidState("density matrix must be finite and Hermitian")
+        raise InvalidState("density matrix must be finite and Hermitian")
       }
     }
   }

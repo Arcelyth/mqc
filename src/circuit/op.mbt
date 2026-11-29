@@ -1,71 +1,118 @@
 ///|
-/// A circuit operation bound to distinct, ordered quantum IDs.
-struct Operation[Q] {
-  effect : &Effect
-  wires : Array[Q]
+/// The operation stored in an instruction. The instruction carries its operands.
+pub(all) enum Operation[Q] {
+  Gate(@gate.Gate)
+  Channel(@qinfo.Channel)
+  Measure(Measurement)
+  ControlFlow(ControlFlow[Q])
+  GlobalPhase(GlobalPhase)
 }
 
 ///|
-pub fn[Q : Qid] Operation::new(
-  effect : &Effect,
-  targets : Array[Q],
-) -> Operation[Q] raise @error.QError {
-  let shape = effect.dim()
-  if shape.length() != targets.length() {
-    raise TargetCount(shape.length(), targets.length())
+pub fn[Q] Operation::name(self : Operation[Q]) -> String {
+  match self {
+    Gate(gate) => gate.name()
+    Channel(channel) => channel.name()
+    Measure(_) => "Measure"
+    ControlFlow(flow) => flow.name()
+    GlobalPhase(_) => "global phase"
   }
-  let seen : Map[Q, Bool] = Map([])
-  for i, q in targets {
-    if seen.contains(q) {
-      raise DuplicateQid(i)
-    }
-    seen[q] = true
-    let actual = q.dim()
-    let expected = shape[i]
-    if actual != expected {
-      raise DimensionMismatch(i, expected, actual)
-    }
-  }
-  { effect, wires: targets.copy(), }
 }
 
 ///|
-/// Applies a classical condition to this operation.
-/// The operation executes only when the condition evaluates to true.
-pub fn[Q] Operation::when(
+/// Return the gate of a direct unitary operation, including a bound phase.
+pub fn[Q] Operation::gate(self : Operation[Q]) -> @gate.Gate? {
+  match self {
+    Gate(gate) => Some(gate)
+    GlobalPhase(phase) => phase.gate()
+    _ => None
+  }
+}
+
+///|
+fn[Q, R] Operation::map_wires(
   self : Operation[Q],
-  conditions : &Condition,
-) -> Operation[Q] raise @error.QError {
-  if self.effect.measurement_key() is Some(_) {
-    raise InvalidCondition("measurements must execute on every shot")
+  map : (Q) -> R,
+) -> Operation[R] {
+  match self {
+    Gate(gate) => Gate(gate)
+    Channel(channel) => Channel(channel)
+    Measure(measurement) => Measure(measurement)
+    GlobalPhase(phase) => GlobalPhase(phase)
+    ControlFlow(flow) => ControlFlow(flow.map_wires(map))
   }
-  {
-    ..self,
-    effect: ConditionalEffect::{ condition: conditions, inner: self.effect, },
+}
+
+///|
+fn[Q] Operation::assign_parameters(
+  self : Operation[Q],
+  bindings : Map[Parameter, ParamExpr],
+) -> Operation[Q] raise {
+  match self {
+    GlobalPhase(phase) =>
+      GlobalPhase(GlobalPhase::new(phase.angle.assign(bindings)))
+    ControlFlow(flow) => ControlFlow(flow.assign_parameters(bindings))
+    Gate(_) | Channel(_) | Measure(_) => self
   }
 }
 
 ///|
-/// Return the effect's direct unitary capability, if present.
-pub fn[Q] Operation::gate(self : Operation[Q]) -> Gate? {
-  self.effect.try_unitary()
+fn[Q] Operation::parameters(self : Operation[Q]) -> Array[String] {
+  match self {
+    ControlFlow(IfElse(branch)) => branch.names.copy()
+    ControlFlow(ForLoop(block)) => block.names.copy()
+    ControlFlow(WhileLoop(block)) => block.names.copy()
+    ControlFlow(Guarded(_, inner)) => inner.parameters()
+    GlobalPhase(phase) => {
+      let names = phase.angle.parameters().map(param => param.name())
+      names.sort_by(String::lexical_compare)
+      names
+    }
+    Gate(_) | Channel(_) | Measure(_) => []
+  }
 }
 
 ///|
-pub fn[Q] Operation::effect(self : Operation[Q]) -> &Effect {
-  self.effect
+fn[Q] Operation::collect_symbols(
+  self : Operation[Q],
+  symbols : Map[Parameter, Unit],
+) -> Unit {
+  match self {
+    GlobalPhase(phase) =>
+      for param in phase.angle.parameters() {
+        symbols[param] = ()
+      }
+    ControlFlow(Guarded(_, inner)) => inner.collect_symbols(symbols)
+    ControlFlow(IfElse(branch)) => {
+      for instruction in branch.on_true {
+        instruction.operation.collect_symbols(symbols)
+      }
+      for instruction in branch.on_false {
+        instruction.operation.collect_symbols(symbols)
+      }
+    }
+    ControlFlow(ForLoop(block)) if block.count > 0 =>
+      for instruction in block.body {
+        instruction.operation.collect_symbols(symbols)
+      }
+    ControlFlow(WhileLoop(block)) if block.max_iterations > 0 =>
+      for instruction in block.body {
+        instruction.operation.collect_symbols(symbols)
+      }
+    _ => ()
+  }
 }
 
 ///|
-/// Return a copy of the logical targets in effect wire order.
-pub fn[Q] Operation::targets(self : Operation[Q]) -> Array[Q] {
-  self.wires.copy()
+fn[Q] Operation::parameter_symbols(self : Operation[Q]) -> Array[Parameter] {
+  match self {
+    Gate(_) | Channel(_) | Measure(_) => []
+    GlobalPhase(phase) => phase.angle.parameters()
+    ControlFlow(Guarded(_, inner)) => inner.parameter_symbols()
+    ControlFlow(_) => {
+      let symbols = Map([])
+      self.collect_symbols(symbols)
+      symbols.keys().collect()
+    }
+  }
 }
-
-///|
-pub impl[Q : Debug] Debug for Operation[Q] with fn to_repr(self) {
-  Debug::to_repr((self.effect.name(), self.wires))
-}
-
-///|
-pub extend Operation with Debug::{to_repr}

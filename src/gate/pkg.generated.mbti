@@ -1,0 +1,99 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "Arcelyth/mqc/gate"
+
+import {
+  "Arcelyth/mqc/maths",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn monomial_entries(@maths.Matrix[@maths.Complex]) -> (ReadOnlyArray[Int32], ReadOnlyArray[@maths.Complex])?
+
+// Errors
+#derive(@debug.Debug)
+pub(all) suberror GateError {
+  InvalidAngle(String)
+  InvalidGate(String)
+}
+pub fn GateError::to_repr(Self) -> @debug.Repr
+
+// Types and methods
+#alias(UnitaryGate)
+pub enum Gate {
+  Standard(StandardGate)
+  Dense(label~ : String, shape~ : @maths.Shape, matrix~ : @maths.Matrix[@maths.Complex])
+  Monomial(label~ : String, shape~ : @maths.Shape, columns~ : ReadOnlyArray[Int32], phases~ : ReadOnlyArray[@maths.Complex])
+  Controlled(label~ : String, shape~ : @maths.Shape, target~ : Gate, offset~ : Int32)
+}
+#alias(inverse)
+pub fn Gate::adjoint(Self) -> Self
+pub fn Gate::arity(Self) -> Int32
+pub fn Gate::controlled(Self, control_dimensions? : Array[UInt32], control_values? : Array[UInt32]) -> Self raise
+pub fn Gate::diagonal(String, Array[UInt32], Array[@maths.Complex]) -> Self raise
+pub fn Gate::dim(Self) -> Array[UInt32]
+pub fn Gate::monomial(String, Array[UInt32], Array[Int32], Array[@maths.Complex]) -> Self raise
+pub fn Gate::name(Self) -> String
+pub fn Gate::shape(Self) -> @maths.Shape
+pub fn Gate::size(Self) -> Int32
+pub fn Gate::standard(StandardGate) -> Self
+pub fn Gate::to_repr(Self) -> @debug.Repr
+pub fn Gate::unitary(String, Array[UInt32], Array[@maths.Complex], tolerance? : Double) -> Self raise
+pub impl @debug.Debug for Gate
+
+#derive(Eq, @debug.Debug)
+pub(all) enum StandardGate {
+  I
+  X
+  Y
+  Z
+  H
+  S
+  Sdg
+  T
+  Tdg
+  SX
+  SXdg
+  Phase(Double)
+  R(Double, Double)
+  RX(Double)
+  RY(Double)
+  RZ(Double)
+  U(Double, Double, Double)
+  CH
+  CX
+  CY
+  CZ
+  CS
+  CSdg
+  CSX
+  CSXdg
+  CPhase(Double)
+  CRX(Double)
+  CRY(Double)
+  CRZ(Double)
+  CU(Double, Double, Double, Double)
+  Swap
+  ISwap
+  ISwapDg
+  DCX
+  DCXdg
+  ECR
+  RXX(Double)
+  RYY(Double)
+  RZZ(Double)
+  RZX(Double)
+  CCX
+  CCZ
+  CSwap
+}
+pub fn StandardGate::equal(Self, Self) -> Bool
+pub fn StandardGate::inverse(Self) -> Self
+pub fn StandardGate::matrix(Self) -> @maths.Matrix[@maths.Complex]
+pub fn StandardGate::name(Self) -> String
+pub fn StandardGate::not_equal(Self, Self) -> Bool
+pub fn StandardGate::shape(Self) -> @maths.Shape
+pub fn StandardGate::to_repr(Self) -> @debug.Repr
+
+// Type aliases
+
+// Traits

@@ -4,19 +4,19 @@
 fn sample_outcome(
   probabilities : Array[Double],
   draw : Double,
-) -> Int32 raise @error.QError {
+) -> Int32 raise StateError {
   if !(draw >= 0.0 && draw < 1.0) {
-    raise @error.InvalidState("outcome draw must be in [0, 1)")
+    raise InvalidState("outcome draw must be in [0, 1)")
   }
   let mut total = 0.0
   for probability in probabilities {
     if !(probability >= 0.0) {
-      raise @error.InvalidState("invalid outcome weight")
+      raise InvalidState("invalid outcome weight")
     }
     total += probability
   }
   if total <= 0.0 || total.is_nan() || total.is_inf() {
-    raise @error.InvalidState("invalid total outcome weight")
+    raise InvalidState("invalid total outcome weight")
   }
   let threshold = draw * total
   let mut cumulative = 0.0
@@ -35,7 +35,7 @@ fn sample_outcome(
 
 ///|
 fn measurement_digits(
-  shape : @internal.Shape,
+  shape : @maths.Shape,
   targets : Array[Int32],
   outcome : Int32,
 ) -> Array[Int32] {
@@ -47,4 +47,18 @@ fn measurement_digits(
     remaining /= dimension
   }
   digits
+}
+
+///|
+fn state_shape(dimensions : ArrayView[UInt32]) -> @maths.Shape raise StateError {
+  @maths.Shape::new(dimensions) catch {
+    _ => raise SizeLimit(2147483647)
+  }
+}
+
+///|
+fn state_strides(shape : @maths.Shape) -> Array[Int32] raise StateError {
+  shape.strides() catch {
+    _ => raise SizeLimit(2147483647)
+  }
 }

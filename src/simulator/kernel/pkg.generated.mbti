@@ -1,0 +1,23 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "Arcelyth/mqc/simulator/kernel"
+
+import {
+  "Arcelyth/mqc/gate",
+  "Arcelyth/mqc/maths",
+  "Arcelyth/mqc/qinfo",
+}
+
+// Values
+pub fn apply_local(Array[Double], Array[Double], @maths.Shape, Array[Int32], Kernel, Array[Int32], conjugate? : Bool) -> Unit
+
+// Errors
+
+// Types and methods
+type Kernel
+pub fn Kernel::dense(@maths.Matrix[@maths.Complex]) -> Self
+pub fn Kernel::from_channel(@qinfo.Channel) -> Self
+pub fn Kernel::from_gate(@gate.Gate) -> Self
+
+// Type aliases
+
+// Traits

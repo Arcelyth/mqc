@@ -1,12 +1,5 @@
 ///|
-using @mqc {
-  x,
-  h,
-  measure,
-  type Circuit,
-  type QubitId,
-  type StateVectorSimulator,
-}
+using @mqc {x, h, measure, type Circuit, type Qubit, type StateVectorSimulator}
 
 ///|
 fn main {
@@ -14,16 +7,15 @@ fn main {
 }
 
 ///|
-fn print_measurement() -> Unit raise @mqc.QuantumError {
-  let a = QubitId(0UL)
+fn print_measurement() -> Unit raise {
+  let a = Qubit(0)
   let c = Circuit::from_op([x(a), h(a), measure([a])])
 
   let simulator = StateVectorSimulator::new()
-  let program = c.compile(name="c")
   println("Circuit:")
   println(c)
 
-  let result = simulator.run(program, repetitions=20)
+  let result = simulator.run(c, repetitions=20)
   println("Results:")
   println(result)
 }

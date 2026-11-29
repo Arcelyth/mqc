@@ -1,154 +1,136 @@
 ///|
-/// Represent a quantum circuit which shares the operation sequence.
+/// A quantum circuit and its ordered instruction sequence.
 struct Circuit[Q] {
   /// Logical wire identifiers in basis order.
-  mut wires : Array[Q]
-  /// Ordered wire dimensions.
-  mut shape : @internal.Shape
-  /// Positions for each local id.
-  mut indices : Map[Q, Int32]
+  mut qubits : Registry[Q]
+  /// Classical identifiers in registration order.
+  mut clbits : Registry[Clbit]
   /// Instruction sequence in execution order.
-  mut ops : @vector.Vector[Instruction[Q]]
-  /// The union of names from every effect in current circuit.
-  mut parameter_names : @hashset.HashSet[String]
+  ops : Array[Instruction[Q]]
+  /// Symbols used by instructions and the global phase.
+  mut param : @parameter.ParameterTable
+  mut global_phase : ParamExpr
 }
 
 ///|
 /// Create an empty circuit over an ordered list of distinct logical IDs.
-pub fn[Q : Qid] Circuit::new(qids : Array[Q]) -> Circuit[Q] raise @error.QError {
-  let indices : Map[Q, Int32] = Map([])
-  let shape : Array[UInt32] = []
-  for i, q in qids {
-    if indices.contains(q) {
-      raise DuplicateQid(i)
-    }
-    let dim = q.dim()
-    if dim < 2U {
-      raise InvalidDimension(dim)
-    }
-    indices[q] = i
-    shape.push(dim)
-  }
+pub fn[Q : Qid] Circuit::new(
+  qids : Array[Q],
+  clbits~ : Array[Clbit] = [],
+) -> Circuit[Q] raise CircuitError {
   {
-    wires: qids.copy(),
-    shape: @internal.Shape::new(shape),
-    indices,
-    ops: @vector.Vector::new(),
-    parameter_names: @hashset.HashSet::new(),
+    qubits: Registry::new(qids),
+    clbits: Registry::new(clbits),
+    ops: [],
+    param: @parameter.ParameterTable::empty(),
+    global_phase: ParamExpr::constant(0.0),
   }
 }
 
 ///|
-/// Build a circuit from bound operations in execution order.
+/// Build a circuit from instructions in execution order.
 pub fn[Q : Qid] Circuit::from_op(
-  operations : Array[Operation[Q]],
-) -> Circuit[Q] raise @error.QError {
+  instructions : Array[Instruction[Q]],
+) -> Circuit[Q] raise CircuitError {
   let circuit = Circuit::new([])
-  circuit.extend_ops(operations)
+  circuit.extend_ops(instructions)
   circuit
 }
 
 ///|
-/// Copy this circuit.
 pub fn[Q] Circuit::copy(self : Circuit[Q]) -> Circuit[Q] {
-  {
-    wires: self.wires,
-    shape: self.shape,
-    indices: self.indices,
-    ops: self.ops,
-    parameter_names: self.parameter_names,
-  }
+  { ..self, ops: self.ops.copy(), }
 }
 
 ///|
-/// Append an operation in place.
+/// Append an instruction.
 pub fn[Q : Qid] Circuit::append(
   self : Circuit[Q],
-  operation : Operation[Q],
-) -> Unit raise @error.QError {
-  self.extend_ops([operation])
+  instruction : Instruction[Q],
+) -> Unit raise CircuitError {
+  self.extend_ops([instruction])
 }
 
 ///|
-/// Append a list of operations in place, in the supplied order.
+/// Append instructions in the supplied order.
 pub fn[Q : Qid] Circuit::extend_ops(
   self : Circuit[Q],
-  operations : Array[Operation[Q]],
-) -> Unit raise @error.QError {
-  let mut wires = self.wires
-  let shape = self.shape.to_array()
-  let mut indices = self.indices
-  let mut copied_wires = false
-  let mut ops = self.ops
-  let mut parameter_names = self.parameter_names
-  for operation in operations {
-    for i, qid in operation.wires {
-      let dim = qid.dim()
-      match indices.get(qid) {
-        Some(index) =>
-          if dim != shape[index] {
-            raise DimensionMismatch(i, shape[index], dim)
-          }
-        None => {
-          if dim < 2U {
-            raise InvalidDimension(dim)
-          }
-          // Copy when first new Qid appears.
-          if !copied_wires {
-            wires = wires.copy()
-            indices = indices.copy()
-            copied_wires = true
-          }
-          indices[qid] = wires.length()
-          wires.push(qid)
-          shape.push(dim)
-        }
-      }
+  instructions : Array[Instruction[Q]],
+) -> Unit raise CircuitError {
+  let qubits = self.qubits.with_targets(
+    instructions.iter().map(instruction => instruction.qubits[:]),
+  )
+  let mut param = self.param
+  let offset = self.ops.length()
+  for position, instruction in instructions {
+    param = param.track(instruction.parameter_symbols(), offset + position) catch {
+      error => raise CircuitError::Parameter(error)
     }
-    ops = ops.push(Operation(operation))
-    parameter_names = add_names(parameter_names, operation.effect.parameters())
   }
-  self.wires = wires
-  self.shape = @internal.Shape::new(shape)
-  self.indices = indices
-  self.ops = ops
-  self.parameter_names = parameter_names
+  self.qubits = qubits
+  self.param = param
+  self.clbits = self.clbits.with_ids(
+    instructions.iter().flat_map(i => i.clbits.iter()),
+  )
+  for instruction in instructions {
+    self.ops.push(instruction)
+  }
 }
 
 ///|
-/// Return a copy of the logical IDs in order.
 pub fn[Q] Circuit::qids(self : Circuit[Q]) -> Array[Q] {
-  self.wires.copy()
+  self.qubits.items.copy()
 }
 
 ///|
-/// Return a copy of the ordered wire dimensions.
-pub fn[Q] Circuit::dim(self : Circuit[Q]) -> Array[UInt32] {
-  self.shape.to_array()
+pub fn[Q] Circuit::clbits(self : Circuit[Q]) -> Array[Clbit] {
+  self.clbits.items.copy()
+}
+
+///|
+/// Register a new classical bit at the end of the classical registry.
+pub fn[Q] Circuit::add_clbit(
+  self : Circuit[Q],
+  bit : Clbit,
+) -> Unit raise CircuitError {
+  self.clbits = self.clbits.add(bit)
+}
+
+///|
+/// Look up a classical bit's index in the classical registry.
+pub fn[Q] Circuit::clbit_index(self : Circuit[Q], bit : Clbit) -> Int32? {
+  self.clbits.get(bit)
+}
+
+///|
+/// Return wire dimensions in basis order.
+pub fn[Q : Qid] Circuit::dim(self : Circuit[Q]) -> Array[UInt32] {
+  self.qubits.dims()
 }
 
 ///|
 /// Iterate over top-level quantum operations. Use instructions() to visit
 /// control flow as well.
-pub fn[Q] Circuit::operations(self : Circuit[Q]) -> Iter[Operation[Q]] {
-  self.ops
-  .iter()
-  .filter_map(i => {
-    match i {
-      Operation(op) => Some(op)
-      IfElse(_) | ForLoop(_) | WhileLoop(_) => None
+pub fn[Q] Circuit::operations(self : Circuit[Q]) -> Iter[Instruction[Q]] {
+  self
+  .instructions()
+  .filter(instruction => {
+    match instruction.operation {
+      ControlFlow(IfElse(_) | ForLoop(_) | WhileLoop(_)) => false
+      _ => true
     }
   })
 }
 
 ///|
-/// Iterate over the full sequence, including circuit-level branches.
+/// Iterate over the full sequence.
 pub fn[Q] Circuit::instructions(self : Circuit[Q]) -> Iter[Instruction[Q]] {
-  self.ops.iter()
+  let ops = self.ops
+  Int32::until(0, ops.length()).map(index => ops[index])
 }
 
 ///|
-/// Count top-level instructions. Each branch occupies one position.
+/// Count top-level instructions.
 pub fn[Q] Circuit::length(self : Circuit[Q]) -> Int32 {
   self.ops.length()
 }
@@ -156,55 +138,49 @@ pub fn[Q] Circuit::length(self : Circuit[Q]) -> Int32 {
 ///|
 /// Find a logical ID's position. Return `None` if absent.
 pub fn[Q : Qid] Circuit::index_of(self : Circuit[Q], qid : Q) -> Int32? {
-  self.indices.get(qid)
+  self.qubits.get(qid)
 }
 
 ///|
-/// Compile circuit to program.
-pub fn[Q : Qid] Circuit::compile(
+/// Snapshot instructions with quantum operands resolved to wire positions.
+/// A nonzero or symbolic global phase precedes the circuit's instructions.
+pub fn[Q : Qid] Circuit::indexed_instructions(
   self : Circuit[Q],
-  name~ : String = "circuit",
-) -> Program {
-  {
-    label: name,
-    shape: self.shape,
-    ops: map_instructions(self.ops, q => self.indices[q]),
-  }
+) -> Array[Instruction[Int32]] {
+  let qubits = self.qubits
+  self
+  .execution_instructions()
+  .map(instruction => instruction.map_wires(q => qubits.index(q)))
+  .collect()
 }
 
 ///|
 /// Return a new circuit executing self followed by other.
-/// Append new wires in order.
+/// Append new quantum and classical wires in order. Add the global phases.
 pub fn[Q : Qid] Circuit::concat(
   self : Circuit[Q],
   other : Circuit[Q],
-) -> Circuit[Q] raise @error.QError {
-  let wires = self.wires.copy()
-  let shape = self.shape.to_array()
-  let indices = self.indices.copy()
-  for i, qid in other.wires {
-    match indices.get(qid) {
-      Some(index) =>
-        if shape[index] != other.shape[i] {
-          raise DimensionMismatch(i, shape[index], other.shape[i])
-        }
-      None => {
-        indices[qid] = wires.length()
-        wires.push(qid)
-        shape.push(other.shape[i])
-      }
+) -> Circuit[Q] raise CircuitError {
+  let qubits = self.qubits.merge(other.qubits)
+  let (param, global_phase) = try {
+    let param = self.param.concat(other.param, self.length())
+    let phase = if self.global_phase.constant_value() == Some(0.0) {
+      other.global_phase
+    } else if other.global_phase.constant_value() == Some(0.0) {
+      self.global_phase
+    } else {
+      (self.global_phase + other.global_phase).assign(Map([]))
     }
-  }
-  let mut parameter_names = self.parameter_names
-  for name in other.parameter_names.iter() {
-    parameter_names = parameter_names.add(name)
+    (param, phase)
+  } catch {
+    error => raise CircuitError::Parameter(error)
   }
   {
-    wires,
-    shape: @internal.Shape::new(shape),
-    indices,
-    ops: self.ops.concat(other.ops),
-    parameter_names,
+    qubits,
+    clbits: self.clbits.union(other.clbits),
+    ops: self.ops + other.ops,
+    param,
+    global_phase,
   }
 }
 
@@ -213,53 +189,53 @@ pub fn[Q : Qid] Circuit::concat(
 pub fn[Q : Qid, R : Qid] Circuit::remap(
   self : Circuit[Q],
   map : (Q) -> R,
-) -> Circuit[R] raise @error.QError {
-  let wires = self.wires.map(map)
+) -> Circuit[R] raise CircuitError {
+  let registry = self.qubits
+  let ops = self.instructions()
+  let wires = registry.items.map(map)
   for i, qid in wires {
     let dim = qid.dim()
-    if dim != self.shape[i] {
-      raise DimensionMismatch(i, self.shape[i], dim)
+    let expected = registry.dim_at(i)
+    if dim != expected {
+      raise DimensionMismatch(i, expected, dim)
     }
   }
-  let result = Circuit::new(wires)
-  result.ops = map_instructions(self.ops, q => wires[self.indices[q]])
-  result.parameter_names = self.parameter_names
+  {
+    qubits: Registry::new(wires),
+    clbits: self.clbits,
+    ops: ops
+    .map(instruction => instruction.map_wires(q => wires[registry.index(q)]))
+    .collect(),
+    param: self.param,
+    global_phase: self.global_phase,
+  }
+}
+
+///|
+/// Reverse the instruction order and apply each supported adjoint.
+pub fn[Q : Qid] Circuit::adjoint(
+  self : Circuit[Q],
+) -> Circuit[Q] raise CircuitError {
+  let result = adjoint_body(self.qubits.items, self.ops)
+  result.clbits = self.clbits
+  result.set_global_phase(-self.global_phase) catch {
+    error => raise CircuitError::Parameter(error)
+  }
   result
 }
 
 ///|
-/// Reverse the operation order and replace each effect with its adjoint.
-/// Reject effects without an adjoint.
-///
-/// $$
-/// (U_1 U_2 \cdots U_n)^\dagger = U_n^\dagger \cdots U_2^\dagger U_1^\dagger.
-/// $$
-pub fn[Q : Qid] Circuit::adjoint(
-  self : Circuit[Q],
-) -> Circuit[Q] raise @error.QError {
-  adjoint_body(self.wires, self.ops)
-}
-
-///|
-/// Computes the measurement metadata for repeated circuit execution.
-fn[Q] Circuit::loop_metadata(
+/// Count the measurement columns reserved by a loop.
+fn[Q] Circuit::loop_width(
   self : Circuit[Q],
   count : Int32,
-) -> (Array[String], Int32) raise @error.QError {
-  let names : Array[String] = []
-  let mut width = 0
-  if count > 0 {
-    let per_iteration = self.record_width()
-    if per_iteration > 2147483647 / count {
-      raise SizeLimit(2147483647)
-    }
-    width = per_iteration * count
-    for name in self.parameter_names.iter() {
-      names.push(name)
-    }
-    names.sort_by(String::lexical_compare)
+) -> Int32 raise CircuitError {
+  guard count > 0 else { return 0 }
+  let width = self.record_width()
+  if width > 2147483647 / count {
+    raise SizeLimit(2147483647)
   }
-  (names, width)
+  width * count
 }
 
 ///|
@@ -269,35 +245,43 @@ fn[Q] Circuit::loop_metadata(
 pub fn[Q : Qid] Circuit::with_noise(
   self : Circuit[Q],
   model : &NoiseModel,
-) -> Circuit[Q] raise @error.QError {
-  self.noisy_body(self.ops, self.wires, model)
+) -> Circuit[Q] raise CircuitError {
+  let result = self.noisy_body(self.instructions(), self.qubits.items, model)
+  result.clbits = self.clbits
+  result.set_global_phase(self.global_phase) catch {
+    error => raise CircuitError::Parameter(error)
+  }
+  result
 }
 
 ///|
 fn[Q : Qid] Circuit::noisy_body(
   self : Circuit[Q],
-  body : @vector.Vector[Instruction[Q]],
+  body : Iter[Instruction[Q]],
   wires : Array[Q],
   model : &NoiseModel,
-) -> Circuit[Q] raise @error.QError {
+) -> Circuit[Q] raise CircuitError {
   let result = Circuit::new(wires)
   for instruction in body {
-    match instruction {
-      Operation(op) => self.append_noisy_gate(result, op, model)
-      IfElse(branch) =>
+    match instruction.operation {
+      ControlFlow(IfElse(branch)) =>
         result.if_else(
           branch.condition,
-          self.noisy_body(branch.on_true, [], model),
-          self.noisy_body(branch.on_false, [], model),
+          self.noisy_body(branch.on_true.iter(), [], model),
+          self.noisy_body(branch.on_false.iter(), [], model),
         )
-      ForLoop(block) =>
-        result.for_loop(block.count, self.noisy_body(block.body, [], model))
-      WhileLoop(block) =>
+      ControlFlow(ForLoop(block)) =>
+        result.for_loop(
+          block.count,
+          self.noisy_body(block.body.iter(), [], model),
+        )
+      ControlFlow(WhileLoop(block)) =>
         result.while_loop(
           block.condition,
-          self.noisy_body(block.body, [], model),
+          self.noisy_body(block.body.iter(), [], model),
           max_iterations=block.max_iterations,
         )
+      _ => self.append_noisy_gate(result, instruction, model)
     }
   }
   result
@@ -307,34 +291,33 @@ fn[Q : Qid] Circuit::noisy_body(
 fn[Q : Qid] Circuit::append_noisy_gate(
   self : Circuit[Q],
   result : Circuit[Q],
-  op : Operation[Q],
+  op : Instruction[Q],
   model : &NoiseModel,
-) -> Unit raise @error.QError {
-  let mut effect = op.effect
+) -> Unit raise CircuitError {
+  let mut inner = op.operation
   let guards = []
-  while effect.try_conditional() is Some(guarded) {
-    guards.push(guarded.condition)
-    effect = guarded.inner
+  while inner is ControlFlow(Guarded(condition, body)) {
+    guards.push(condition)
+    inner = body
   }
-  if !effect.parameters().is_empty() {
+  if !inner.parameters().is_empty() {
     raise InvalidState("resolve gate parameters before applying a noise model")
   }
-  guard effect.try_unitary() is Some(gate) else { return result.append(op) }
-  let positions = op.wires.map(q => self.indices[q])
+  guard inner.gate() is Some(gate) else { return result.append(op) }
+  let registry = self.qubits
+  let positions = op.qubits.map(q => registry.index(q))
   let noise = model.after_gate(gate, positions[:])
   if noise.is_empty() {
     return result.append(op)
   }
-  let ops = [{ ..op, effect, }]
+  let ops = [{ ..op, operation: inner, }]
   for (channel, targets) in noise {
     let wires = []
     for target in targets {
-      guard self.wires.get(target) is Some(q) else {
-        raise InvalidBasis(target)
-      }
+      guard registry.at(target) is Some(q) else { raise InvalidBasis(target) }
       wires.push(q)
     }
-    ops.push(Operation::new(channel, wires))
+    ops.push(Instruction::new(Channel(channel), wires))
   }
   match guards {
     [] => result.extend_ops(ops)
@@ -352,25 +335,37 @@ fn[Q : Qid] Circuit::append_noisy_gate(
 ///|
 fn[Q : Qid] adjoint_body(
   wires : Array[Q],
-  body : @vector.Vector[Instruction[Q]],
-) -> Circuit[Q] raise @error.QError {
+  body : Array[Instruction[Q]],
+) -> Circuit[Q] raise CircuitError {
   let result = Circuit::new(wires)
   for i = body.length() - 1; i >= 0; i = i - 1 {
-    match body[i] {
-      WhileLoop(_) => raise InvalidGate("while_loop has no circuit adjoint")
-      IfElse(_) => raise InvalidGate("if_else has no circuit adjoint")
-      ForLoop(block) =>
+    let instruction = body[i]
+    match instruction.operation {
+      ControlFlow(WhileLoop(_)) =>
+        raise InvalidGate("while_loop has no circuit adjoint")
+      ControlFlow(IfElse(_)) =>
+        raise InvalidGate("if_else has no circuit adjoint")
+      ControlFlow(ForLoop(block)) =>
         if block.count > 0 {
           result.for_loop(block.count, adjoint_body([], block.body))
         } else {
-          result.ops = result.ops.push(body[i])
+          result.ops.push(instruction)
         }
-      Operation(operation) => {
-        guard operation.effect.try_adjoint() is Some(inverse) else {
-          raise InvalidGate("effect has no adjoint: " + operation.effect.name())
+      Gate(gate) =>
+        result.append({ ..instruction, operation: Gate(gate.inverse()), })
+      GlobalPhase(phase) => {
+        let angle = (-phase.angle).assign(Map([])) catch {
+          error => raise CircuitError::Parameter(error)
         }
-        result.append(Operation::new(inverse, operation.wires))
+        result.append({
+          ..instruction,
+          operation: GlobalPhase(GlobalPhase::new(angle)),
+        })
       }
+      _ =>
+        raise InvalidGate(
+          "operation has no adjoint: " + instruction.operation.name(),
+        )
     }
   }
   result
@@ -383,11 +378,13 @@ fn[Q : Qid] adjoint_body(
 /// For the Bell circuit, `println(circuit)` prints this diagram.
 ///
 /// ```text
-/// 0: ───H───CNOT───M("bell")───
+/// 0: ───h───cx───M("bell")───
 /// 1: ───────#2─────M───────────
 /// ```
 pub impl[Q : Qid + Show] Show for Circuit[Q] with fn output(self, logger) {
-  let labels = self.wires.map(wire => Show::to_string(wire))
+  let wires = self.qubits
+  let ops = self.instructions()
+  let labels = wires.items.map(wire => Show::to_string(wire))
   let label_width = labels.fold(init=0, (width, label) => {
     width.max(label.length())
   })
@@ -397,25 +394,25 @@ pub impl[Q : Qid + Show] Show for Circuit[Q] with fn output(self, logger) {
     row.write_string(": ───")
     row
   })
-  for instruction in self.ops {
-    match instruction {
-      Operation(operation) => operation.draw_column(rows, self.indices)
-      WhileLoop(block) => {
+  for instruction in ops {
+    match instruction.operation {
+      ControlFlow(WhileLoop(block)) => {
         let label = "while " + block.condition.name()
         for row in rows {
           row.write_string(label + "───")
         }
       }
-      ForLoop(block) =>
+      ControlFlow(ForLoop(block)) =>
         for row in rows {
           row.write_string("repeat \{block.count}───")
         }
-      IfElse(branch) => {
+      ControlFlow(IfElse(branch)) => {
         let label = "if " + branch.condition.name()
         for row in rows {
           row.write_string(label + "───")
         }
       }
+      _ => instruction.draw_column(rows, wires)
     }
   }
   for wire, row in rows {
@@ -427,32 +424,205 @@ pub impl[Q : Qid + Show] Show for Circuit[Q] with fn output(self, logger) {
 }
 
 ///|
-fn[Q : Qid] Operation::draw_column(
-  self : Operation[Q],
-  rows : Array[StringBuilder],
-  indices : Map[Q, Int32],
-) -> Unit {
-  let (label, measurement) = match self.effect.measurement_key() {
-    Some(key) => ("M(\{key.escape()})", true)
-    None => (self.effect.name(), false)
-  }
-  let symbols : Map[Int32, String] = Map([])
-  let mut width = label.length()
-  for index, wire in self.wires {
-    let symbol = if index == 0 {
-      label
-    } else if measurement {
-      "M"
-    } else {
-      "#\{index + 1}"
-    }
-    symbols[indices[wire]] = symbol
-    width = width.max(symbol.length())
-  }
-  for wire, row in rows {
-    row.write_string(symbols.get_or_default(wire, "").pad_end(width + 3, '─'))
+pub extend Circuit with Show::{output, to_string}
+
+///|
+fn[Q] Circuit::execution_instructions(
+  self : Circuit[Q],
+) -> Iter[Instruction[Q]] {
+  let ops = self.instructions()
+  match GlobalPhase::instruction(self.global_phase) {
+    Some(phase) => Iter::singleton(phase).concat(ops)
+    None => ops
   }
 }
 
 ///|
-pub extend Circuit with Show::{output, to_string}
+/// Append a branch. Evaluate the condition once and execute the selected body.
+pub fn[Q : Qid] Circuit::if_else(
+  self : Circuit[Q],
+  condition : &Condition,
+  on_true : Circuit[Q],
+  on_false : Circuit[Q],
+) -> Unit raise CircuitError {
+  let qubits = on_true.qubits.merge(on_false.qubits)
+  let clbits = on_true.clbits.union(on_false.clbits)
+  let true_ops = on_true.execution_instructions().collect()
+  let false_ops = on_false.execution_instructions().collect()
+  let branch = IfElse::{
+    condition,
+    on_true: true_ops,
+    on_false: false_ops,
+    names: instruction_parameter_names(true_ops.iter().concat(false_ops.iter())),
+    width: on_true.record_width().max(on_false.record_width()),
+  }
+  self.append_block(qubits, clbits, IfElse(branch))
+}
+
+///|
+fn[Q] Circuit::record_width(self : Circuit[Q]) -> Int32 raise CircuitError {
+  let mut width = 0
+  for instruction in self.instructions() {
+    let count = instruction.record_width()
+    if count > 2147483647 - width {
+      raise SizeLimit(2147483647)
+    }
+    width += count
+  }
+  width
+}
+
+///|
+/// Append a loop that executes the body exactly count times on the same state.
+/// Each measurement appends its digits in iteration order. A count of zero
+/// skips the body. A negative count raises InvalidState.
+pub fn[Q : Qid] Circuit::for_loop(
+  self : Circuit[Q],
+  count : Int32,
+  body : Circuit[Q],
+) -> Unit raise CircuitError {
+  if count < 0 {
+    raise InvalidState("loop count must be nonnegative")
+  }
+  let ops = body.execution_instructions().collect()
+  let names = if count > 0 {
+    instruction_parameter_names(ops.iter())
+  } else {
+    []
+  }
+  let width = body.loop_width(count)
+  self.append_block(
+    body.qubits,
+    body.clbits,
+    ForLoop({ count, body: ops, names, width, }),
+  )
+}
+
+///|
+/// Test the condition before each iteration. Body measurements are available
+/// to the next test. If the condition still holds after max_iterations,
+/// execution raises IterationLimit. Unused record columns contain -1.
+pub fn[Q : Qid] Circuit::while_loop(
+  self : Circuit[Q],
+  condition : &Condition,
+  body : Circuit[Q],
+  max_iterations~ : Int32,
+) -> Unit raise CircuitError {
+  if max_iterations < 0 {
+    raise InvalidState("max_iterations must be nonnegative")
+  }
+  let ops = body.execution_instructions().collect()
+  let names = if max_iterations > 0 {
+    instruction_parameter_names(ops.iter())
+  } else {
+    []
+  }
+  let width = body.loop_width(max_iterations)
+  self.append_block(
+    body.qubits,
+    body.clbits,
+    WhileLoop({ condition, max_iterations, body: ops, names, width, }),
+  )
+}
+
+///|
+fn[Q : Qid] Circuit::append_block(
+  self : Circuit[Q],
+  body_qubits : Registry[Q],
+  body_clbits : Registry[Clbit],
+  flow : ControlFlow[Q],
+) -> Unit raise CircuitError {
+  let qubits = self.qubits.merge(body_qubits)
+  let instruction = {
+    operation: ControlFlow(flow),
+    qubits: ReadOnlyArray::from_array(body_qubits.items[:]),
+    clbits: ReadOnlyArray::from_array(body_clbits.items[:]),
+  }
+  let param = self.param.track(instruction.parameter_symbols(), self.length()) catch {
+    error => raise CircuitError::Parameter(error)
+  }
+  self.qubits = qubits
+  self.clbits = self.clbits.union(body_clbits)
+  self.param = param
+  self.ops.push(instruction)
+}
+
+///|
+pub fn[Q] Circuit::parameters(self : Circuit[Q]) -> Array[Parameter] {
+  self.param.parameters()
+}
+
+///|
+/// Find a free parameter by name.
+pub fn[Q] Circuit::get_parameter(
+  self : Circuit[Q],
+  name : String,
+) -> Parameter? {
+  self.param.get_by_name(name)
+}
+
+///|
+pub fn[Q] Circuit::global_phase(self : Circuit[Q]) -> ParamExpr {
+  self.global_phase
+}
+
+///|
+pub fn[Q] Circuit::set_global_phase(
+  self : Circuit[Q],
+  phase : ParamExpr,
+) -> Unit raise ParameterError {
+  let phase = phase.assign(Map([]))
+  let param = self.param.untrack_phase(self.global_phase.parameters())
+  self.param = param.track_phase(phase.parameters())
+  self.global_phase = phase
+}
+
+///|
+/// Assign real values to a subset of the circuit's free parameters.
+pub fn[Q] Circuit::bind(
+  self : Circuit[Q],
+  values : Map[Parameter, Double],
+  strict~ : Bool = true,
+) -> Unit raise {
+  self.assign_parameters(
+    values.map((_, value) => ParamExpr::constant(value)),
+    strict~,
+  )
+}
+
+///|
+/// Substitute the supplied expressions simultaneously in the indexed uses.
+/// In `strict` mode, each supplied parameter must occur in the circuit.
+pub fn[Q] Circuit::assign_parameters(
+  self : Circuit[Q],
+  bindings : Map[Parameter, ParamExpr],
+  strict~ : Bool = true,
+) -> Unit raise {
+  let positions = self.param.positions(bindings.keys(), strict)
+  let phase_params = self.global_phase.parameters()
+  let change_phase = phase_params.iter().any(p => bindings.contains(p))
+  let mut param = self.param
+  let phase = if change_phase {
+    param = param.untrack_phase(phase_params)
+    self.global_phase.assign(bindings)
+  } else {
+    self.global_phase
+  }
+  let replacements = positions.map(position => {
+    let old = self.ops[position]
+    let updated = old.assign_parameters(bindings)
+    param = param.untrack(old.parameter_symbols(), position)
+    updated
+  })
+  for i, position in positions {
+    param = param.track(replacements[i].parameter_symbols(), position)
+  }
+  if change_phase {
+    param = param.track_phase(phase.parameters())
+  }
+  for i, position in positions {
+    self.ops[position] = replacements[i]
+  }
+  self.global_phase = phase
+  self.param = param
+}

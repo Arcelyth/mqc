@@ -3,62 +3,87 @@ package "Arcelyth/mqc"
 
 import {
   "Arcelyth/mqc/circuit",
-  "Arcelyth/mqc/circuit/kernel",
-  "Arcelyth/mqc/error",
+  "Arcelyth/mqc/gate",
   "Arcelyth/mqc/maths",
+  "Arcelyth/mqc/noise",
+  "Arcelyth/mqc/qinfo",
   "Arcelyth/mqc/simulator",
   "Arcelyth/mqc/simulator/result",
   "Arcelyth/mqc/simulator/states",
+  "moonbitlang/core/debug",
 }
 
 // Values
 #alias(cx)
-pub fn[Q : @circuit.Qid] cnot(Q, Q) -> @circuit.Operation[Q] raise @error.QError
+pub fn[Q : @circuit.Qid] cnot(Q, Q) -> @circuit.Instruction[Q] raise @circuit.CircuitError
 
-pub fn[Q : @circuit.Qid] cy(Q, Q) -> @circuit.Operation[Q] raise @error.QError
+pub fn[Q : @circuit.Qid] cy(Q, Q) -> @circuit.Instruction[Q] raise @circuit.CircuitError
 
-pub fn[Q : @circuit.Qid] cz(Q, Q) -> @circuit.Operation[Q] raise @error.QError
+pub fn[Q : @circuit.Qid] cz(Q, Q) -> @circuit.Instruction[Q] raise @circuit.CircuitError
 
-pub fn[Q : @circuit.Qid] h(Q) -> @circuit.Operation[Q] raise @error.QError
+pub fn[Q : @circuit.Qid] h(Q) -> @circuit.Instruction[Q] raise @circuit.CircuitError
 
-pub fn[Q : @circuit.Qid] i(Q) -> @circuit.Operation[Q] raise @error.QError
+pub fn[Q : @circuit.Qid] i(Q) -> @circuit.Instruction[Q] raise @circuit.CircuitError
 
-pub fn[Q : @circuit.Qid] measure(Array[Q], key? : String) -> @circuit.Operation[Q] raise @error.QError
+pub fn[Q : @circuit.Qid] measure(Array[Q], key? : String) -> @circuit.Instruction[Q] raise
 
-pub fn[Q : @circuit.Qid] phase(Double, Q) -> @circuit.Operation[Q] raise @error.QError
+pub fn[Q : @circuit.Qid] phase(Double, Q) -> @circuit.Instruction[Q] raise
 
-pub fn[Q : @circuit.Qid] reset(Q) -> @circuit.Operation[Q] raise @error.QError
+pub fn[Q : @circuit.Qid] reset(Q) -> @circuit.Instruction[Q] raise
 
-pub fn[Q : @circuit.Qid] rx(Double, Q) -> @circuit.Operation[Q] raise @error.QError
+pub fn[Q : @circuit.Qid] rx(Double, Q) -> @circuit.Instruction[Q] raise
 
-pub fn[Q : @circuit.Qid] ry(Double, Q) -> @circuit.Operation[Q] raise @error.QError
+pub fn[Q : @circuit.Qid] ry(Double, Q) -> @circuit.Instruction[Q] raise
 
-pub fn[Q : @circuit.Qid] rz(Double, Q) -> @circuit.Operation[Q] raise @error.QError
+pub fn[Q : @circuit.Qid] rz(Double, Q) -> @circuit.Instruction[Q] raise
 
-pub fn[Q : @circuit.Qid] s(Q) -> @circuit.Operation[Q] raise @error.QError
+pub fn[Q : @circuit.Qid] s(Q) -> @circuit.Instruction[Q] raise @circuit.CircuitError
 
-pub fn[Q : @circuit.Qid] swap(Q, Q) -> @circuit.Operation[Q] raise @error.QError
+pub fn[Q : @circuit.Qid] swap(Q, Q) -> @circuit.Instruction[Q] raise @circuit.CircuitError
 
-pub fn[Q : @circuit.Qid] t(Q) -> @circuit.Operation[Q] raise @error.QError
+pub fn[Q : @circuit.Qid] t(Q) -> @circuit.Instruction[Q] raise @circuit.CircuitError
 
-pub fn[Q : @circuit.Qid] x(Q) -> @circuit.Operation[Q] raise @error.QError
+pub fn[Q : @circuit.Qid] x(Q) -> @circuit.Instruction[Q] raise @circuit.CircuitError
 
-pub fn[Q : @circuit.Qid] y(Q) -> @circuit.Operation[Q] raise @error.QError
+pub fn[Q : @circuit.Qid] y(Q) -> @circuit.Instruction[Q] raise @circuit.CircuitError
 
-pub fn[Q : @circuit.Qid] z(Q) -> @circuit.Operation[Q] raise @error.QError
+pub fn[Q : @circuit.Qid] z(Q) -> @circuit.Instruction[Q] raise @circuit.CircuitError
 
 // Errors
+#alias(QuantumError)
+#derive(@debug.Debug)
+pub(all) suberror QError {
+  Circuit(@circuit.CircuitError)
+  Channel(@qinfo.ChannelError)
+  Gate(@gate.GateError)
+  Noise(@noise.NoiseError)
+  Shape(@maths.ShapeError)
+  State(@states.StateError)
+  Simulator(@simulator.SimulatorError)
+  Result(@result.ResultError)
+  Other(Error)
+}
+pub fn QError::from_error(Error) -> Self
+pub fn QError::to_repr(Self) -> @debug.Repr
 
 // Types and methods
 
 // Type aliases
-pub using @circuit {type Channel}
+pub using @qinfo {type Channel}
+
+pub using @qinfo {type ChannelError}
 
 pub using @circuit {type Circuit}
 
+pub using @circuit {type CircuitError}
+
+pub using @circuit {type ClbitId as Clbit}
+
+pub using @circuit {type ClbitId}
+
 pub using @maths {type Complex}
 
-pub using @circuit {type ConditionalEffect}
+pub using @circuit {type ControlFlow}
 
 pub using @states {type DensityMatrix}
 
@@ -74,7 +99,9 @@ pub using @result {type ExperimentResult}
 
 pub using @circuit {type ForLoop}
 
-pub using @circuit {type Gate}
+pub using @gate {type Gate}
+
+pub using @gate {type GateError}
 
 pub using @circuit {type IfElse}
 
@@ -86,13 +113,11 @@ pub using @simulator {type MeasurementRecords}
 
 pub using @circuit {type Operation}
 
-pub using @circuit {type Program}
-
-pub using @error {type QError}
-
-pub using @error {type QError as QuantumError}
+pub using @circuit {type QubitId as Qubit}
 
 pub using @circuit {type QubitId}
+
+pub using @circuit {type QuditId as Qudit}
 
 pub using @circuit {type QuditId}
 
@@ -102,9 +127,17 @@ pub using @result {type ResultError}
 
 pub using @simulator {type SamplerResult}
 
+pub using @maths {type ShapeError}
+
 pub using @states {type SimulationStateBase}
 
 pub using @simulator {type Simulator}
+
+pub using @simulator {type SimulatorError}
+
+pub using @gate {type StandardGate}
+
+pub using @states {type StateError}
 
 pub using @states {type StateVector}
 
@@ -116,13 +149,11 @@ pub using @simulator {type StepResult}
 
 pub using @simulator {type TrialResult}
 
+pub using @gate {type Gate as UnitaryGate}
+
 pub using @circuit {type WhileLoop}
 
 pub using @circuit {trait Condition}
-
-pub using @circuit {trait Effect}
-
-pub using @kernel {trait LinearKernel}
 
 pub using @circuit {trait MeasurementRecord}
 
@@ -135,7 +166,5 @@ pub using @result {trait ResultValue}
 pub using @simulator {trait Sampler}
 
 pub using @simulator {trait SimulationState}
-
-pub using @kernel {trait UnitaryKernel}
 
 // Traits

@@ -3,7 +3,7 @@ using @mqc {
   x,
   measure,
   type Circuit,
-  type QubitId,
+  type Qubit,
   type StateVectorSimulator,
   type DensityMatrixSimulator,
   type Channel,
@@ -15,21 +15,21 @@ fn main {
 }
 
 ///|
-fn compare_damping() -> Unit raise @mqc.QError {
-  let q = QubitId(0UL)
+fn compare_damping() -> Unit raise {
+  let q = Qubit(0)
   let preparation = Circuit::from_op([x(q)])
   let damping = Channel::amplitude_damp(0.25)
   let circuit = preparation.with_noise(@noise.PerTargetNoise::new(damping))
 
   // The density matrix includes both outcomes before any measurement.
-  let density = DensityMatrixSimulator::new().simulate(circuit.compile())
+  let density = DensityMatrixSimulator::new().simulate(circuit)
   let exact = density.state.probabilities()
 
   // Each state-vector shot follows one trajectory. A zero means the qubit decayed.
   circuit.append(measure([q]))
   let shots = 4096
-  let records = StateVectorSimulator::new(seed=7UL).run(
-      circuit.compile(),
+  let records = StateVectorSimulator::new(seed=7).run(
+      circuit,
       repetitions=shots,
     ).records
   let counts = [0, 0]

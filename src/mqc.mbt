@@ -1,21 +1,23 @@
 ///|
 pub using @circuit {
+  type CircuitError,
   trait Qid,
-  trait Effect,
   trait Condition,
   trait NoiseModel,
   trait MeasurementRecord,
   type MeasurementCondition,
-  trait LinearKernel,
-  trait UnitaryKernel,
   type QubitId,
+  // Alias of QubitId.
+  type Qubit,
   type QuditId,
-  type Gate,
-  type Channel,
+  // Alias of QuditId.
+  type Qudit,
   type Operation,
-  type ConditionalEffect,
+  type ControlFlow,
+  type ClbitId,
+  // Alias of ClbitId.
+  type Clbit,
   type Circuit,
-  type Program,
   type Instruction,
   type IfElse,
   type ForLoop,
@@ -23,17 +25,19 @@ pub using @circuit {
 }
 
 ///|
-pub using @error {
-  type QError,
-  /// Alias of QError.
-  type QuantumError,
-}
+pub using @qinfo {type Channel, type ChannelError}
+
+///|
+pub using @gate {type Gate, type GateError, type StandardGate, type UnitaryGate}
 
 ///|
 pub using @maths {type Complex}
 
 ///|
 pub using @simulator {
+  type ShapeError,
+  type SimulatorError,
+  type StateError,
   type StateVector,
   type DensityMatrix,
   type DensityMatrixState,

@@ -5,16 +5,16 @@ pub using @circuit {trait NoiseModel}
 /// Apply the same one-wire channel to each target after a gate.
 /// The channel's wire dimension must match the target's dimension.
 struct PerTargetNoise {
-  channel : @circuit.Channel
+  channel : @qinfo.Channel
 }
 
 ///|
 /// Build a per-target noise model from a channel acting on one wire.
 pub fn PerTargetNoise::new(
-  channel : @circuit.Channel,
-) -> PerTargetNoise raise @error.QError {
+  channel : @qinfo.Channel,
+) -> PerTargetNoise raise NoiseError {
   if channel.arity() != 1 {
-    raise @error.TargetCount(1, channel.arity())
+    raise TargetCount(1, channel.arity())
   }
   { channel, }
 }
