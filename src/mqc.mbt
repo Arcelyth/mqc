@@ -6,8 +6,6 @@ pub using @circuit {
   trait NoiseModel,
   trait MeasurementRecord,
   type MeasurementCondition,
-  trait LinearKernel,
-  trait UnitaryKernel,
   type QubitId,
   type QuditId,
   type Operation,
@@ -24,12 +22,7 @@ pub using @circuit {
 pub using @qinfo {type Channel, type ChannelError}
 
 ///|
-pub using @gate {
-  trait Gate,
-  type GateError,
-  type StandardGate,
-  type UnitaryGate,
-}
+pub using @gate {type Gate, type GateError, type StandardGate, type UnitaryGate}
 
 ///|
 pub using @maths {type Complex}

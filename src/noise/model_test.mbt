@@ -20,15 +20,19 @@ test "noise on another wire follows a guarded gate inside a counted loop" {
   let target = @circuit.QubitId(20U)
   let neighbor = @circuit.QubitId(30U)
   let condition = @circuit.MeasurementCondition::Nonzero("m")
-  let guarded = @circuit.Instruction::new(Gate(@gate.StandardGate::X), [target]).when(
-    condition,
-  )
+  let guarded = @circuit.Instruction::new(
+    Gate(@gate.Gate::standard(@gate.StandardGate::X)),
+    [target],
+  ).when(condition)
   let circuit = @circuit.Circuit::new([control, target, neighbor])
   let body = @circuit.Circuit::from_op([
     @circuit.measure([control], key="m"),
     guarded,
     @circuit.measure([target, neighbor]),
-    @circuit.Instruction::new(Gate(@gate.StandardGate::X), [control]),
+    @circuit.Instruction::new(
+      Gate(@gate.Gate::standard(@gate.StandardGate::X)),
+      [control],
+    ),
   ])
   circuit.for_loop(2, body)
   let noisy = circuit.with_noise(FlipNeighbor::{
@@ -49,7 +53,10 @@ test "per-target noise applies the channel to each target of a gate" {
   let a = @circuit.QubitId(0U)
   let b = @circuit.QubitId(1U)
   let circuit = @circuit.Circuit::from_op([
-    @circuit.Instruction::new(Gate(@gate.StandardGate::CX), [a, b]),
+    @circuit.Instruction::new(
+      Gate(@gate.Gate::standard(@gate.StandardGate::CX)),
+      [a, b],
+    ),
     @circuit.measure([a, b]),
   ])
   let model = @noise.PerTargetNoise::new(@noise.bit_flip(1.0))

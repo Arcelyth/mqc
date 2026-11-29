@@ -29,7 +29,7 @@ pub(open) trait MeasurementRecord {
 pub(open) trait NoiseModel {
   /// Choose channels to insert after a gate. The targets are zero-based positions
   /// in the input circuit's qids(), including idle wires.
-  fn after_gate(Self, &@gate.Gate, ArrayView[Int32]) -> Array[
+  fn after_gate(Self, @gate.Gate, ArrayView[Int32]) -> Array[
     (@qinfo.Channel, Array[Int32]),
   ] raise CircuitError
 }

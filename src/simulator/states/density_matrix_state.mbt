@@ -119,33 +119,34 @@ pub fn DensityMatrixState::apply(
     check_target_shape(channel.shape(), targets, self.matrix.shape)
     let wires = targets.rev()
     let columns = wires.map(wire => wire + self.matrix.shape.length())
-    apply_local(
+    @kernel.apply_local(
       self.matrix.re,
       self.matrix.im,
       self.tensor_shape,
       self.tensor_strides,
-      @qinfo.kraus_map(channel),
+      @kernel.Kernel::from_channel(channel),
       wires + columns,
     )
     return
   }
   let columns = targets.map(wire => wire + self.matrix.shape.length())
   let gate = checked_unitary(operation, targets, self.matrix.shape)
-  apply_local(
+  let kernel = @kernel.Kernel::from_gate(gate)
+  @kernel.apply_local(
     self.matrix.re,
     self.matrix.im,
     self.tensor_shape,
     self.tensor_strides,
-    gate.kernel(),
+    kernel,
     targets,
   )
   // Applying the conjugate kernel to column digits gives right multiplication by U-adjoint.
-  apply_local(
+  @kernel.apply_local(
     self.matrix.re,
     self.matrix.im,
     self.tensor_shape,
     self.tensor_strides,
-    gate.kernel(),
+    kernel,
     columns,
     conjugate=true,
   )

@@ -2,49 +2,63 @@
 pub fn[Q : @circuit.Qid] i(
   target : Q,
 ) -> @circuit.Instruction[Q] raise @circuit.CircuitError {
-  @circuit.Instruction::new(Gate(@gate.StandardGate::I), [target])
+  @circuit.Instruction::new(Gate(@gate.Gate::standard(@gate.StandardGate::I)), [
+    target,
+  ])
 }
 
 ///|
 pub fn[Q : @circuit.Qid] x(
   target : Q,
 ) -> @circuit.Instruction[Q] raise @circuit.CircuitError {
-  @circuit.Instruction::new(Gate(@gate.StandardGate::X), [target])
+  @circuit.Instruction::new(Gate(@gate.Gate::standard(@gate.StandardGate::X)), [
+    target,
+  ])
 }
 
 ///|
 pub fn[Q : @circuit.Qid] y(
   target : Q,
 ) -> @circuit.Instruction[Q] raise @circuit.CircuitError {
-  @circuit.Instruction::new(Gate(@gate.StandardGate::Y), [target])
+  @circuit.Instruction::new(Gate(@gate.Gate::standard(@gate.StandardGate::Y)), [
+    target,
+  ])
 }
 
 ///|
 pub fn[Q : @circuit.Qid] z(
   target : Q,
 ) -> @circuit.Instruction[Q] raise @circuit.CircuitError {
-  @circuit.Instruction::new(Gate(@gate.StandardGate::Z), [target])
+  @circuit.Instruction::new(Gate(@gate.Gate::standard(@gate.StandardGate::Z)), [
+    target,
+  ])
 }
 
 ///|
 pub fn[Q : @circuit.Qid] h(
   target : Q,
 ) -> @circuit.Instruction[Q] raise @circuit.CircuitError {
-  @circuit.Instruction::new(Gate(@gate.StandardGate::H), [target])
+  @circuit.Instruction::new(Gate(@gate.Gate::standard(@gate.StandardGate::H)), [
+    target,
+  ])
 }
 
 ///|
 pub fn[Q : @circuit.Qid] s(
   target : Q,
 ) -> @circuit.Instruction[Q] raise @circuit.CircuitError {
-  @circuit.Instruction::new(Gate(@gate.StandardGate::S), [target])
+  @circuit.Instruction::new(Gate(@gate.Gate::standard(@gate.StandardGate::S)), [
+    target,
+  ])
 }
 
 ///|
 pub fn[Q : @circuit.Qid] t(
   target : Q,
 ) -> @circuit.Instruction[Q] raise @circuit.CircuitError {
-  @circuit.Instruction::new(Gate(@gate.StandardGate::T), [target])
+  @circuit.Instruction::new(Gate(@gate.Gate::standard(@gate.StandardGate::T)), [
+    target,
+  ])
 }
 
 ///|
@@ -53,7 +67,10 @@ pub fn[Q : @circuit.Qid] rx(
   target : Q,
 ) -> @circuit.Instruction[Q] raise {
   check_angle(angle)
-  @circuit.Instruction::new(Gate(@gate.StandardGate::RX(angle)), [target])
+  @circuit.Instruction::new(
+    Gate(@gate.Gate::standard(@gate.StandardGate::RX(angle))),
+    [target],
+  )
 }
 
 ///|
@@ -62,7 +79,10 @@ pub fn[Q : @circuit.Qid] ry(
   target : Q,
 ) -> @circuit.Instruction[Q] raise {
   check_angle(angle)
-  @circuit.Instruction::new(Gate(@gate.StandardGate::RY(angle)), [target])
+  @circuit.Instruction::new(
+    Gate(@gate.Gate::standard(@gate.StandardGate::RY(angle))),
+    [target],
+  )
 }
 
 ///|
@@ -71,7 +91,10 @@ pub fn[Q : @circuit.Qid] rz(
   target : Q,
 ) -> @circuit.Instruction[Q] raise {
   check_angle(angle)
-  @circuit.Instruction::new(Gate(@gate.StandardGate::RZ(angle)), [target])
+  @circuit.Instruction::new(
+    Gate(@gate.Gate::standard(@gate.StandardGate::RZ(angle))),
+    [target],
+  )
 }
 
 ///|
@@ -80,7 +103,10 @@ pub fn[Q : @circuit.Qid] phase(
   target : Q,
 ) -> @circuit.Instruction[Q] raise {
   check_angle(angle)
-  @circuit.Instruction::new(Gate(@gate.StandardGate::Phase(angle)), [target])
+  @circuit.Instruction::new(
+    Gate(@gate.Gate::standard(@gate.StandardGate::Phase(angle))),
+    [target],
+  )
 }
 
 ///|
@@ -89,7 +115,10 @@ pub fn[Q : @circuit.Qid] cnot(
   control : Q,
   target : Q,
 ) -> @circuit.Instruction[Q] raise @circuit.CircuitError {
-  @circuit.Instruction::new(Gate(@gate.StandardGate::CX), [control, target])
+  @circuit.Instruction::new(
+    Gate(@gate.Gate::standard(@gate.StandardGate::CX)),
+    [control, target],
+  )
 }
 
 ///|
@@ -97,7 +126,10 @@ pub fn[Q : @circuit.Qid] cy(
   control : Q,
   target : Q,
 ) -> @circuit.Instruction[Q] raise @circuit.CircuitError {
-  @circuit.Instruction::new(Gate(@gate.StandardGate::CY), [control, target])
+  @circuit.Instruction::new(
+    Gate(@gate.Gate::standard(@gate.StandardGate::CY)),
+    [control, target],
+  )
 }
 
 ///|
@@ -105,7 +137,10 @@ pub fn[Q : @circuit.Qid] cz(
   first : Q,
   second : Q,
 ) -> @circuit.Instruction[Q] raise @circuit.CircuitError {
-  @circuit.Instruction::new(Gate(@gate.StandardGate::CZ), [first, second])
+  @circuit.Instruction::new(
+    Gate(@gate.Gate::standard(@gate.StandardGate::CZ)),
+    [first, second],
+  )
 }
 
 ///|
@@ -113,7 +148,10 @@ pub fn[Q : @circuit.Qid] swap(
   first : Q,
   second : Q,
 ) -> @circuit.Instruction[Q] raise @circuit.CircuitError {
-  @circuit.Instruction::new(Gate(@gate.StandardGate::Swap), [first, second])
+  @circuit.Instruction::new(
+    Gate(@gate.Gate::standard(@gate.StandardGate::Swap)),
+    [first, second],
+  )
 }
 
 ///|

@@ -237,33 +237,6 @@ pub fn Channel::kraus_operators(self : Channel) -> Iter[@maths.CMat] {
 }
 
 ///|
-/// Borrow each operator as a kernel over local state amplitudes.
-pub fn Channel::kernels(self : Channel) -> Iter[&@kernel.LinearKernel] {
-  match self.repr {
-    Kraus(operators) =>
-      operators
-      .iter()
-      .map(operator => @kernel.DenseKernel::{
-        data: operator.coefficients(),
-        size: operator.rows(),
-      })
-    Mixture(terms) =>
-      terms
-      .iter()
-      .map(term => {
-        let (probability, matrix) = term
-        @kernel.ScaledKernel::{
-          scale: probability.sqrt(),
-          inner: @kernel.DenseKernel::{
-            data: matrix.coefficients(),
-            size: matrix.rows(),
-          },
-        }
-      })
-  }
-}
-
-///|
 /// Apply the channel to a square matrix in the channel's basis order.
 pub fn Channel::apply(
   self : Channel,
@@ -273,17 +246,14 @@ pub fn Channel::apply(
   if input.rows() != size || input.cols() != size {
     raise InputShapeMismatch(size, input.rows(), input.cols())
   }
-  let coefficients = input.coefficients()
-  let count = coefficients.length()
-  let re = Array::make(count, 0.0)
-  let im = Array::make(count, 0.0)
-  kraus_map(self).apply({
-    input_re: coefficients.map(value => value.re)[:],
-    input_im: coefficients.map(value => value.im)[:],
-    output_re: re.mut_view(),
-    output_im: im.mut_view(),
-  })
-  let values = Array::makei(count, i => @maths.Complex::new(re[i], im[i]))
+  let values = Array::make(size * size, @maths.Complex::zero())
+  for operator in self.kraus_operators() {
+    let right = try! input.matmul(operator.adjoint())
+    let product = try! operator.matmul(right)
+    for i, value in product.coefficients() {
+      values[i] = values[i] + value
+    }
+  }
   let result = try! @maths.Matrix::from_array(size, size, values)
   result
 }

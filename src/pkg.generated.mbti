@@ -3,7 +3,6 @@ package "Arcelyth/mqc"
 
 import {
   "Arcelyth/mqc/circuit",
-  "Arcelyth/mqc/circuit/kernel",
   "Arcelyth/mqc/gate",
   "Arcelyth/mqc/maths",
   "Arcelyth/mqc/noise",
@@ -98,6 +97,8 @@ pub using @result {type ExperimentResult}
 
 pub using @circuit {type ForLoop}
 
+pub using @gate {type Gate}
+
 pub using @gate {type GateError}
 
 pub using @circuit {type IfElse}
@@ -142,15 +143,11 @@ pub using @simulator {type StepResult}
 
 pub using @simulator {type TrialResult}
 
-pub using @gate {type UnitaryGate}
+pub using @gate {type Gate as UnitaryGate}
 
 pub using @circuit {type WhileLoop}
 
 pub using @circuit {trait Condition}
-
-pub using @gate {trait Gate}
-
-pub using @kernel {trait LinearKernel}
 
 pub using @circuit {trait MeasurementRecord}
 
@@ -163,7 +160,5 @@ pub using @result {trait ResultValue}
 pub using @simulator {trait Sampler}
 
 pub using @simulator {trait SimulationState}
-
-pub using @kernel {trait UnitaryKernel}
 
 // Traits

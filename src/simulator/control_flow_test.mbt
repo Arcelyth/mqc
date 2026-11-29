@@ -1,7 +1,10 @@
 ///|
 test "if_else selects once per block and records only the selected arm" {
   let q = @circuit.QubitId(0U)
-  let flip = @circuit.Instruction::new(Gate(@gate.StandardGate::X), [q])
+  let flip = @circuit.Instruction::new(
+    Gate(@gate.Gate::standard(@gate.StandardGate::X)),
+    [q],
+  )
   let measure = @circuit.measure([q], key="m")
   let condition = @circuit.MeasurementCondition::Nonzero("m")
   let on_false = @circuit.Circuit::from_op([flip])
@@ -29,7 +32,10 @@ test "if_else selects once per block and records only the selected arm" {
 test "for_loop carries the state and records measurements across iterations" {
   let q = @circuit.QubitId(0U)
   let body = @circuit.Circuit::from_op([
-    @circuit.Instruction::new(Gate(@gate.StandardGate::X), [q]),
+    @circuit.Instruction::new(
+      Gate(@gate.Gate::standard(@gate.StandardGate::X)),
+      [q],
+    ),
     @circuit.measure([q]),
   ])
   let circuit = @circuit.Circuit::new([q])
@@ -46,7 +52,10 @@ test "for_loop carries the state and records measurements across iterations" {
 ///|
 test "while_loop retests the measurement and pads unused iterations" {
   let q = @circuit.QubitId(0U)
-  let flip = @circuit.Instruction::new(Gate(@gate.StandardGate::X), [q])
+  let flip = @circuit.Instruction::new(
+    Gate(@gate.Gate::standard(@gate.StandardGate::X)),
+    [q],
+  )
   let measure = @circuit.measure([q], key="m")
   let condition = @circuit.MeasurementCondition::Nonzero("m")
   let body = @circuit.Circuit::from_op([flip, measure])
@@ -67,7 +76,10 @@ test "while_loop reports a condition still true at the bound" {
   let q = @circuit.QubitId(0U)
   let measure = @circuit.measure([q], key="m")
   let circuit = @circuit.Circuit::from_op([
-    @circuit.Instruction::new(Gate(@gate.StandardGate::X), [q]),
+    @circuit.Instruction::new(
+      Gate(@gate.Gate::standard(@gate.StandardGate::X)),
+      [q],
+    ),
     measure,
   ])
   circuit.while_loop(

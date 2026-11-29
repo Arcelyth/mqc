@@ -121,23 +121,23 @@ pub fn StateVectorState::apply_channel(
     let weights = terms.iter().map(term => term.0).collect()
     let index = sample_outcome(weights, self.base.draw())
     let matrix = terms[index].1
-    apply_local(
+    @kernel.apply_local(
       state.re,
       state.im,
       state.shape,
       self.strides,
-      @kernel.DenseKernel::{ data: matrix.coefficients(), size: matrix.rows(), },
+      @kernel.Kernel::dense(matrix),
       wires,
     )
     return
   }
   let scratch = self.statevector()
-  let kernels = channel.kernels().collect()
+  let kernels = channel.kraus_operators().map(@kernel.Kernel::dense).collect()
   let weights = []
   for kernel in kernels {
     state.re[:].blit_to(scratch.re)
     state.im[:].blit_to(scratch.im)
-    apply_local(
+    @kernel.apply_local(
       scratch.re,
       scratch.im,
       state.shape,
@@ -148,7 +148,7 @@ pub fn StateVectorState::apply_channel(
     weights.push(scratch.norm_squared())
   }
   let outcome = sample_outcome(weights, self.base.draw())
-  apply_local(
+  @kernel.apply_local(
     state.re,
     state.im,
     state.shape,

@@ -146,10 +146,8 @@ test "circuit tracks global phase and captured instructions across concat and bi
       fail("expected a bound phase operation")
     }
     assert_eq(instruction.targets(), [])
-    assert_amplitudes(
-      apply_kernel(gate.kernel(), [@maths.Complex::from_real(1.0)]),
-      [@maths.Complex::exp_i(angles[i])],
-    )
+    guard gate is Monomial(phases~, ..) else { fail("expected a scalar phase") }
+    assert_true((phases[0] - @maths.Complex::exp_i(angles[i])).abs() < 1.0e-12)
   }
 }
 

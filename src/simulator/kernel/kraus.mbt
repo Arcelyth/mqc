@@ -1,29 +1,8 @@
 ///|
-priv struct KrausMap(Channel)
-
-///|
-/// Return the channel's linear action on a row-major square matrix block.
-/// The block may be an off-diagonal block of a larger system.
-///
-/// $$
-/// \mathcal E(B)=\sum_k K_k B K_k^\dagger,\qquad B\in\mathbb C^{d\times d}.
-/// $$
-pub fn kraus_map(channel : Channel) -> &@kernel.LinearKernel {
-  KrausMap(channel)
-}
-
-///|
-impl @kernel.LinearKernel for KrausMap with fn size(self) {
-  let d = self.0.size()
-  d * d
-}
-
-///|
 /// Sum K ρ K† over the channel's Kraus operators. Every term reads the
 /// same input block. Store ρ K† by column so K can act on each column
 /// using the channel's existing matrix-vector kernel.
-impl @kernel.LinearKernel for KrausMap with fn apply(self, args) {
-  let d = self.0.size()
+fn apply_kraus(d : Int32, operators : Array[Kernel], args : KernelArgs) -> Unit {
   let right_re = Array::make(d * d, 0.0)
   let right_im = Array::make(d * d, 0.0)
   let conjugated_im = Array::make(d, 0.0)
@@ -33,7 +12,7 @@ impl @kernel.LinearKernel for KrausMap with fn apply(self, args) {
     args.output_re[i] = 0.0
     args.output_im[i] = 0.0
   }
-  for kernel in self.0.kernels() {
+  for kernel in operators {
     for row in 0..<d {
       let offset = row * d
       for col in 0..<d {

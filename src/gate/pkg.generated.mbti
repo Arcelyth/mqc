@@ -2,12 +2,12 @@
 package "Arcelyth/mqc/gate"
 
 import {
-  "Arcelyth/mqc/circuit/kernel",
   "Arcelyth/mqc/maths",
   "moonbitlang/core/debug",
 }
 
 // Values
+pub fn monomial_entries(@maths.Matrix[@maths.Complex]) -> (ReadOnlyArray[Int32], ReadOnlyArray[@maths.Complex])?
 
 // Errors
 #derive(@debug.Debug)
@@ -18,6 +18,28 @@ pub(all) suberror GateError {
 pub fn GateError::to_repr(Self) -> @debug.Repr
 
 // Types and methods
+#alias(UnitaryGate)
+pub enum Gate {
+  Standard(StandardGate)
+  Dense(label~ : String, shape~ : @maths.Shape, matrix~ : @maths.Matrix[@maths.Complex])
+  Monomial(label~ : String, shape~ : @maths.Shape, columns~ : ReadOnlyArray[Int32], phases~ : ReadOnlyArray[@maths.Complex])
+  Controlled(label~ : String, shape~ : @maths.Shape, target~ : Gate, offset~ : Int32)
+}
+#alias(inverse)
+pub fn Gate::adjoint(Self) -> Self
+pub fn Gate::arity(Self) -> Int32
+pub fn Gate::controlled(Self, control_dimensions? : Array[UInt32], control_values? : Array[UInt32]) -> Self raise
+pub fn Gate::diagonal(String, Array[UInt32], Array[@maths.Complex]) -> Self raise
+pub fn Gate::dim(Self) -> Array[UInt32]
+pub fn Gate::monomial(String, Array[UInt32], Array[Int32], Array[@maths.Complex]) -> Self raise
+pub fn Gate::name(Self) -> String
+pub fn Gate::shape(Self) -> @maths.Shape
+pub fn Gate::size(Self) -> Int32
+pub fn Gate::standard(StandardGate) -> Self
+pub fn Gate::to_repr(Self) -> @debug.Repr
+pub fn Gate::unitary(String, Array[UInt32], Array[@maths.Complex], tolerance? : Double) -> Self raise
+pub impl @debug.Debug for Gate
+
 #derive(Eq, @debug.Debug)
 pub(all) enum StandardGate {
   I
@@ -66,38 +88,12 @@ pub(all) enum StandardGate {
 }
 pub fn StandardGate::equal(Self, Self) -> Bool
 pub fn StandardGate::inverse(Self) -> Self
-pub fn StandardGate::kernel(Self) -> &@kernel.UnitaryKernel
 pub fn StandardGate::matrix(Self) -> @maths.Matrix[@maths.Complex]
 pub fn StandardGate::name(Self) -> String
 pub fn StandardGate::not_equal(Self, Self) -> Bool
 pub fn StandardGate::shape(Self) -> @maths.Shape
 pub fn StandardGate::to_repr(Self) -> @debug.Repr
-pub impl Gate for StandardGate
-
-type UnitaryGate
-pub fn UnitaryGate::adjoint(Self) -> Self
-pub fn UnitaryGate::arity(Self) -> Int32
-pub fn UnitaryGate::controlled(Self, control_dimensions? : Array[UInt32], control_values? : Array[UInt32]) -> Self raise
-pub fn UnitaryGate::diagonal(String, Array[UInt32], Array[@maths.Complex]) -> Self raise
-pub fn UnitaryGate::dim(Self) -> Array[UInt32]
-pub fn UnitaryGate::from_kernel(String, Array[UInt32], &@kernel.UnitaryKernel) -> Self raise
-pub fn UnitaryGate::inverse(Self) -> &Gate
-pub fn UnitaryGate::kernel(Self) -> &@kernel.UnitaryKernel
-pub fn UnitaryGate::monomial(String, Array[UInt32], Array[Int32], Array[@maths.Complex]) -> Self raise
-pub fn UnitaryGate::name(Self) -> String
-pub fn UnitaryGate::shape(Self) -> @maths.Shape
-pub fn UnitaryGate::size(Self) -> Int32
-pub fn UnitaryGate::to_repr(Self) -> @debug.Repr
-pub fn UnitaryGate::unitary(String, Array[UInt32], Array[@maths.Complex], tolerance? : Double) -> Self raise
-pub impl Gate for UnitaryGate
-pub impl @debug.Debug for UnitaryGate
 
 // Type aliases
 
 // Traits
-pub(open) trait Gate {
-  fn name(Self) -> String
-  fn inverse(Self) -> &Gate
-  fn shape(Self) -> @maths.Shape
-  fn kernel(Self) -> &@kernel.UnitaryKernel
-}

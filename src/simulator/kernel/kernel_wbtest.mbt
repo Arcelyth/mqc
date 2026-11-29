@@ -1,6 +1,6 @@
 ///|
 fn apply_kernel(
-  kernel : &@circuit.LinearKernel,
+  kernel : Kernel,
   input : Array[@maths.Complex],
 ) -> Array[@maths.Complex] {
   let input_re = input.map(fn(z) { z.re })
@@ -40,13 +40,16 @@ test "dense kernel applies complex row order and its adjoint restores input" {
     @maths.Complex::new(0.0, -s),
   ])
   let input = [@maths.Complex::new(1.0, 1.0), @maths.Complex::new(2.0, -1.0)]
-  let output = apply_kernel(gate.kernel(), input)
+  let output = apply_kernel(Kernel::from_gate(gate), input)
 
   assert_amplitudes(output, [
     @maths.Complex::new(2.0 * s, 3.0 * s),
     @maths.Complex::new(0.0, -s),
   ])
-  assert_amplitudes(apply_kernel(gate.kernel().adjoint(), output), input)
+  assert_amplitudes(
+    apply_kernel(Kernel::from_gate(gate.adjoint()), output),
+    input,
+  )
 }
 
 ///|
@@ -66,7 +69,7 @@ test "kernel output is independent of mutations to gate constructor inputs" {
   exported[0] = 4U
 
   assert_amplitudes(
-    apply_kernel(gate.kernel(), [
+    apply_kernel(Kernel::from_gate(gate), [
       @maths.Complex::from_real(1.0),
       @maths.Complex::from_real(0.0),
     ]),
@@ -93,11 +96,14 @@ test "monomial kernel preserves permutation phases, input ownership, and adjoint
     @maths.Complex::new(3.0, 4.0),
     @maths.Complex::new(5.0, 6.0),
   ]
-  let output = apply_kernel(gate.kernel(), input)
+  let output = apply_kernel(Kernel::from_gate(gate), input)
   assert_amplitudes(output, [
     @maths.Complex::new(-6.0, 5.0),
     @maths.Complex::new(1.0, 2.0),
     @maths.Complex::new(-3.0, -4.0),
   ])
-  assert_amplitudes(apply_kernel(gate.kernel().adjoint(), output), input)
+  assert_amplitudes(
+    apply_kernel(Kernel::from_gate(gate.adjoint()), output),
+    input,
+  )
 }

@@ -1,6 +1,5 @@
 import {
   "Arcelyth/mqc/maths",
-  "Arcelyth/mqc/circuit/kernel",
   "moonbitlang/core/debug",
   "moonbitlang/core/math",
 }

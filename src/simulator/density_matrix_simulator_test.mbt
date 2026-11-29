@@ -5,9 +5,18 @@ test "density evolution matches complex pure-state evolution on nonadjacent reve
   let b = @circuit.QuditId::new(2U, 2U)
   let circuit = @circuit.Circuit::new([a, spectator, b])
   circuit.extend_ops([
-    @circuit.Instruction::new(Gate(@gate.StandardGate::H), [b]),
-    @circuit.Instruction::new(Gate(@gate.StandardGate::CX), [b, a]),
-    @circuit.Instruction::new(Gate(@gate.StandardGate::S), [a]),
+    @circuit.Instruction::new(
+      Gate(@gate.Gate::standard(@gate.StandardGate::H)),
+      [b],
+    ),
+    @circuit.Instruction::new(
+      Gate(@gate.Gate::standard(@gate.StandardGate::CX)),
+      [b, a],
+    ),
+    @circuit.Instruction::new(
+      Gate(@gate.Gate::standard(@gate.StandardGate::S)),
+      [a],
+    ),
   ])
   let simulator = @simulator.DensityMatrixSimulator::new(seed=7UL)
   let trial = simulator.simulate(circuit)
@@ -40,11 +49,23 @@ test "density partial measurement preserves unmeasured coherence and supports la
   let a = @circuit.QubitId(0U)
   let b = @circuit.QubitId(1U)
   let circuit = @circuit.Circuit::from_op([
-    @circuit.Instruction::new(Gate(@gate.StandardGate::H), [a]),
-    @circuit.Instruction::new(Gate(@gate.StandardGate::H), [b]),
-    @circuit.Instruction::new(Gate(@gate.StandardGate::S), [b]),
+    @circuit.Instruction::new(
+      Gate(@gate.Gate::standard(@gate.StandardGate::H)),
+      [a],
+    ),
+    @circuit.Instruction::new(
+      Gate(@gate.Gate::standard(@gate.StandardGate::H)),
+      [b],
+    ),
+    @circuit.Instruction::new(
+      Gate(@gate.Gate::standard(@gate.StandardGate::S)),
+      [b],
+    ),
     @circuit.measure([a]),
-    @circuit.Instruction::new(Gate(@gate.StandardGate::X), [a]),
+    @circuit.Instruction::new(
+      Gate(@gate.Gate::standard(@gate.StandardGate::X)),
+      [a],
+    ),
     @circuit.measure([a]),
   ])
   let simulator = @simulator.DensityMatrixSimulator::new(seed=19UL)
@@ -102,7 +123,10 @@ test "density simulator evolves mixtures without mutating the initial state" {
   )
   let initial = @simulator.DensityMatrixState::from_density(mixed, seed=5UL)
   let circuit = @circuit.Circuit::from_op([
-    @circuit.Instruction::new(Gate(@gate.StandardGate::H), [q]),
+    @circuit.Instruction::new(
+      Gate(@gate.Gate::standard(@gate.StandardGate::H)),
+      [q],
+    ),
   ])
   let simulator = @simulator.DensityMatrixSimulator::new(seed=7UL)
   let result = simulator.simulate(circuit, initial_state=initial).state.density_matrix()
@@ -128,8 +152,14 @@ test "density measurement preserves Bell correlations and requested qudit digit 
     @maths.Complex::from_real(1.0),
   ])
   circuit.extend_ops([
-    @circuit.Instruction::new(Gate(@gate.StandardGate::H), [b]),
-    @circuit.Instruction::new(Gate(@gate.StandardGate::CX), [b, a]),
+    @circuit.Instruction::new(
+      Gate(@gate.Gate::standard(@gate.StandardGate::H)),
+      [b],
+    ),
+    @circuit.Instruction::new(
+      Gate(@gate.Gate::standard(@gate.StandardGate::CX)),
+      [b, a],
+    ),
     @circuit.Instruction::new(Gate(shift), [spectator]),
     @circuit.measure([spectator, b]),
     @circuit.measure([a, spectator, b]),
@@ -157,7 +187,10 @@ test "density measurement preserves Bell correlations and requested qudit digit 
 test "amplitude damping transfers one quarter of the excited population to ground" {
   let q = @circuit.QubitId(0U)
   let circuit = @circuit.Circuit::from_op([
-    @circuit.Instruction::new(Gate(@gate.StandardGate::X), [q]),
+    @circuit.Instruction::new(
+      Gate(@gate.Gate::standard(@gate.StandardGate::X)),
+      [q],
+    ),
     @circuit.Instruction::new(Channel(@qinfo.Channel::amplitude_damp(0.25)), [q]),
   ])
   let trial = @simulator.DensityMatrixSimulator::new().simulate(circuit)
@@ -199,8 +232,14 @@ test "a local complex channel preserves the spectator and transforms Bell cohere
     name="damp and phase",
   )
   let circuit = @circuit.Circuit::from_op([
-    @circuit.Instruction::new(Gate(@gate.StandardGate::H), [a]),
-    @circuit.Instruction::new(Gate(@gate.StandardGate::CX), [a, b]),
+    @circuit.Instruction::new(
+      Gate(@gate.Gate::standard(@gate.StandardGate::H)),
+      [a],
+    ),
+    @circuit.Instruction::new(
+      Gate(@gate.Gate::standard(@gate.StandardGate::CX)),
+      [a, b],
+    ),
     @circuit.Instruction::new(Channel(channel), [b]),
   ])
   let matrix = @simulator.DensityMatrixSimulator::new().simulate(circuit).state.density_matrix()

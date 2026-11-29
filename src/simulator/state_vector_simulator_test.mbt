@@ -3,8 +3,14 @@ test "state-vector simulator samples Bell correlations and returns a collapsed t
   let a = @circuit.QubitId(0U)
   let b = @circuit.QubitId(1U)
   let circuit = @circuit.Circuit::from_op([
-    @circuit.Instruction::new(Gate(@gate.StandardGate::H), [a]),
-    @circuit.Instruction::new(Gate(@gate.StandardGate::CX), [a, b]),
+    @circuit.Instruction::new(
+      Gate(@gate.Gate::standard(@gate.StandardGate::H)),
+      [a],
+    ),
+    @circuit.Instruction::new(
+      Gate(@gate.Gate::standard(@gate.StandardGate::CX)),
+      [a, b],
+    ),
     @circuit.measure([a, b]),
   ])
   let simulator = @simulator.StateVectorSimulator::new(seed=67UL)
@@ -52,9 +58,15 @@ test "state-vector simulator samples Bell correlations and returns a collapsed t
 test "gates after repeated measurements use the collapsed state in every shot" {
   let q = @circuit.QubitId(0U)
   let circuit = @circuit.Circuit::from_op([
-    @circuit.Instruction::new(Gate(@gate.StandardGate::H), [q]),
+    @circuit.Instruction::new(
+      Gate(@gate.Gate::standard(@gate.StandardGate::H)),
+      [q],
+    ),
     @circuit.measure([q]),
-    @circuit.Instruction::new(Gate(@gate.StandardGate::X), [q]),
+    @circuit.Instruction::new(
+      Gate(@gate.Gate::standard(@gate.StandardGate::X)),
+      [q],
+    ),
     @circuit.measure([q]),
   ])
   let simulator = @simulator.StateVectorSimulator::new(seed=19UL)

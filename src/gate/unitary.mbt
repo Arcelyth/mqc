@@ -1,12 +1,4 @@
 ///|
-/// An immutable unitary gate.
-struct UnitaryGate {
-  label : String
-  shape : @maths.Shape
-  kernel_value : &@kernel.UnitaryKernel
-}
-
-///|
 /// Check the shape, finite entries, and unitarity before accepting a matrix.
 /// For a matrix of dimension d, the entries use row-major order.
 ///
@@ -16,12 +8,12 @@ struct UnitaryGate {
 ///
 /// The tolerance must be finite, positive, and at most 0.000001. It bounds
 /// absolute errors in column inner products. Accepted entries are kept without normalization.
-pub fn UnitaryGate::unitary(
+pub fn Gate::unitary(
   name : String,
   dimensions : Array[UInt32],
   matrix : Array[@maths.Complex],
   tolerance~ : Double = 1.0e-10,
-) -> UnitaryGate raise {
+) -> Gate raise {
   if tolerance.is_nan() ||
     tolerance.is_inf() ||
     tolerance <= 0.0 ||
@@ -63,32 +55,21 @@ pub fn UnitaryGate::unitary(
       }
     }
   }
-  { label: name, shape, kernel_value: matrix_kernel(matrix.copy()[:], size), }
-}
-
-///|
-/// Bind a custom unitary kernel to a shape.
-pub fn UnitaryGate::from_kernel(
-  name : String,
-  dimensions : Array[UInt32],
-  kernel : &@kernel.UnitaryKernel,
-) -> UnitaryGate raise {
-  let shape = @maths.Shape::new(dimensions)
-  let size = shape.size()
-  if @kernel.LinearKernel::size(kernel) != size {
-    raise InvalidGate("kernel dimension or workspace is invalid")
+  let matrix = try! @maths.Matrix::from_array(size, size, matrix)
+  match monomial_entries(matrix) {
+    Some((columns, phases)) => Monomial(label=name, shape~, columns~, phases~)
+    None => Dense(label=name, shape~, matrix~)
   }
-  { label: name, shape, kernel_value: kernel, }
 }
 
 ///|
 /// Constructs a monomial unitary gate from a column permutation and phase factors.
-pub fn UnitaryGate::monomial(
+pub fn Gate::monomial(
   name : String,
   dimensions : Array[UInt32],
   columns : Array[Int32],
   phases : Array[@maths.Complex],
-) -> UnitaryGate raise {
+) -> Gate raise {
   let shape = @maths.Shape::new(dimensions)
   let size = shape.size()
   if columns.length() != size || phases.length() != size {
@@ -105,24 +86,22 @@ pub fn UnitaryGate::monomial(
       raise InvalidGate("phases must have unit magnitude")
     }
   }
-  {
-    label: name,
-    shape,
-    kernel_value: @kernel.MonomialKernel::{
-      columns: columns.copy(),
-      phases: phases.copy(),
-    },
-  }
+  Monomial(
+    label=name,
+    shape~,
+    columns=ReadOnlyArray::from_array(columns),
+    phases=ReadOnlyArray::from_array(phases),
+  )
 }
 
 ///|
 /// Create a diagonal unitary from one phase per basis state.
-pub fn UnitaryGate::diagonal(
+pub fn Gate::diagonal(
   name : String,
   dimensions : Array[UInt32],
   phases : Array[@maths.Complex],
-) -> UnitaryGate raise {
-  UnitaryGate::monomial(
+) -> Gate raise {
+  Gate::monomial(
     name,
     dimensions,
     Array::makei(phases.length(), i => i),
@@ -131,42 +110,29 @@ pub fn UnitaryGate::diagonal(
 }
 
 ///|
-pub fn UnitaryGate::name(self : UnitaryGate) -> String {
-  self.label
-}
-
-///|
-pub fn UnitaryGate::dim(self : UnitaryGate) -> Array[UInt32] {
-  self.shape.to_array()
-}
-
-///|
-pub fn UnitaryGate::arity(self : UnitaryGate) -> Int32 {
-  self.shape.length()
-}
-
-///|
-pub fn UnitaryGate::size(self : UnitaryGate) -> Int32 {
-  self.shape.size()
-}
-
-///|
-pub fn UnitaryGate::shape(self : UnitaryGate) -> @maths.Shape {
-  self.shape
-}
-
-///|
-pub fn UnitaryGate::kernel(self : UnitaryGate) -> &@kernel.UnitaryKernel {
-  self.kernel_value
-}
-
-///|
-/// Return the inverse unitary using the kernel's adjoint.
-pub fn UnitaryGate::adjoint(self : UnitaryGate) -> UnitaryGate {
-  {
-    label: self.label + "†",
-    shape: self.shape,
-    kernel_value: self.kernel_value.adjoint(),
+/// Return the conjugate transpose of the gate.
+#alias(inverse)
+pub fn Gate::adjoint(self : Gate) -> Gate {
+  match self {
+    Standard(gate) => Standard(gate.inverse())
+    Dense(label~, shape~, matrix~) =>
+      Dense(label=label + "†", shape~, matrix=matrix.adjoint())
+    Monomial(label~, shape~, columns~, phases~) => {
+      let inverse = Array::make(columns.length(), 0)
+      let conjugates = Array::make(columns.length(), @maths.Complex::zero())
+      for row, col in columns {
+        inverse[col] = row
+        conjugates[col] = phases[row].conj()
+      }
+      Monomial(
+        label=label + "†",
+        shape~,
+        columns=ReadOnlyArray::from_array(inverse),
+        phases=ReadOnlyArray::from_array(conjugates),
+      )
+    }
+    Controlled(label~, shape~, target~, offset~) =>
+      Controlled(label=label + "†", shape~, target=target.adjoint(), offset~)
   }
 }
 
@@ -180,14 +146,15 @@ pub fn UnitaryGate::adjoint(self : UnitaryGate) -> UnitaryGate {
 /// For example, control values [1, 2] activate the gate when the first two
 /// control wires have basis digits 1 and 2, respectively. 
 /// The default for each control is its highest basis digit.
-pub fn UnitaryGate::controlled(
-  self : UnitaryGate,
+pub fn Gate::controlled(
+  self : Gate,
   control_dimensions~ : Array[UInt32] = [2U],
   control_values? : Array[UInt32],
-) -> UnitaryGate raise {
+) -> Gate raise {
+  let target_shape = self.shape()
   let shape = control_dimensions.copy()
-  for i in 0..<self.shape.length() {
-    shape.push(self.shape[i])
+  for i in 0..<target_shape.length() {
+    shape.push(target_shape[i])
   }
 
   let controlled_shape = @maths.Shape::new(shape)
@@ -209,65 +176,10 @@ pub fn UnitaryGate::controlled(
   if control_dimensions.is_empty() {
     return self
   }
-  UnitaryGate::from_kernel("C(" + self.label + ")", shape, @kernel.ControlledKernel::{
-    inner: self.kernel_value,
-    size: controlled_shape.size(),
-    offset: block * self.size(),
-  })
-}
-
-///|
-pub impl Debug for UnitaryGate with fn to_repr(self) {
-  Debug::to_repr((self.label, self.shape.to_array()))
-}
-
-///|
-pub extend UnitaryGate with Debug::{to_repr}
-
-///|
-pub impl Gate for UnitaryGate with fn name(self) {
-  self.name()
-}
-
-///|
-pub impl Gate for UnitaryGate with fn shape(self) {
-  self.shape()
-}
-
-///|
-pub impl Gate for UnitaryGate with fn kernel(self) {
-  self.kernel()
-}
-
-///|
-pub impl Gate for UnitaryGate with fn inverse(self) {
-  self.adjoint()
-}
-
-///|
-pub extend UnitaryGate with Gate::{inverse}
-
-///|
-fn matrix_kernel(
-  data : ArrayView[@maths.Complex],
-  size : Int32,
-) -> &@kernel.UnitaryKernel {
-  let columns = Array::make(size, -1)
-  let phases = Array::make(size, @maths.Complex::from_real(0.0))
-  for row in 0..<size {
-    for col in 0..<size {
-      let value = data[row * size + col]
-      if value.re != 0.0 || value.im != 0.0 {
-        if columns[row] >= 0 {
-          return @kernel.DenseKernel::{ data, size, }
-        }
-        columns[row] = col
-        phases[row] = value
-      }
-    }
-    if columns[row] < 0 {
-      return @kernel.DenseKernel::{ data, size, }
-    }
-  }
-  @kernel.MonomialKernel::{ columns, phases, }
+  Controlled(
+    label="C(" + self.name() + ")",
+    shape=controlled_shape,
+    target=self,
+    offset=block * target_shape.size(),
+  )
 }

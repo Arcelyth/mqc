@@ -2,7 +2,6 @@
 package "Arcelyth/mqc/circuit"
 
 import {
-  "Arcelyth/mqc/circuit/kernel",
   "Arcelyth/mqc/circuit/parameter",
   "Arcelyth/mqc/gate",
   "Arcelyth/mqc/qinfo",
@@ -90,7 +89,7 @@ pub fn[Q] ForLoop::body(Self[Q]) -> Iter[Instruction[Q]]
 pub fn[Q] ForLoop::count(Self[Q]) -> Int32
 
 type GlobalPhase
-pub fn GlobalPhase::gate(Self) -> &@gate.Gate?
+pub fn GlobalPhase::gate(Self) -> @gate.Gate?
 
 type IfElse[Q]
 pub fn[Q] IfElse::condition(Self[Q]) -> &Condition
@@ -100,7 +99,7 @@ pub fn[Q] IfElse::select(Self[Q], &MeasurementRecord) -> Iter[Instruction[Q]] ra
 
 type Instruction[Q]
 pub fn[Q] Instruction::clbits(Self[Q]) -> ReadOnlyArray[ClbitId]
-pub fn[Q] Instruction::gate(Self[Q]) -> &@gate.Gate?
+pub fn[Q] Instruction::gate(Self[Q]) -> @gate.Gate?
 pub fn[Q : Qid] Instruction::new(Operation[Q], Array[Q], clbits? : Array[ClbitId]) -> Self[Q] raise CircuitError
 pub fn[Q] Instruction::operation(Self[Q]) -> Operation[Q]
 pub fn[Q] Instruction::parameters(Self[Q]) -> Array[String]
@@ -125,13 +124,13 @@ pub fn MeasurementCondition::name(Self) -> String
 pub impl Condition for MeasurementCondition
 
 pub(all) enum Operation[Q] {
-  Gate(&@gate.Gate)
+  Gate(@gate.Gate)
   Channel(@qinfo.Channel)
   Measure(Measurement)
   ControlFlow(ControlFlow[Q])
   GlobalPhase(GlobalPhase)
 }
-pub fn[Q] Operation::gate(Self[Q]) -> &@gate.Gate?
+pub fn[Q] Operation::gate(Self[Q]) -> @gate.Gate?
 pub fn[Q] Operation::name(Self[Q]) -> String
 
 #alias(Qubit)
@@ -193,14 +192,6 @@ pub fn[Q] WhileLoop::condition(Self[Q]) -> &Condition
 pub fn[Q] WhileLoop::max_iterations(Self[Q]) -> Int32
 
 // Type aliases
-pub using @kernel {type ControlledKernel}
-
-pub using @kernel {type DenseKernel}
-
-pub using @kernel {type KernelArgs}
-
-pub using @kernel {type MonomialKernel}
-
 pub using @parameter {type ParamExpr}
 
 pub using @parameter {type Parameter}
@@ -208,12 +199,6 @@ pub using @parameter {type Parameter}
 pub using @parameter {type ParameterError}
 
 pub using @parameter {type ParameterId}
-
-pub using @kernel {type ScaledKernel}
-
-pub using @kernel {trait LinearKernel}
-
-pub using @kernel {trait UnitaryKernel}
 
 // Traits
 pub(open) trait Condition {
@@ -231,7 +216,7 @@ pub(open) trait MeasurementRecord {
 }
 
 pub(open) trait NoiseModel {
-  fn after_gate(Self, &@gate.Gate, ArrayView[Int32]) -> Array[(@qinfo.Channel, Array[Int32])] raise CircuitError
+  fn after_gate(Self, @gate.Gate, ArrayView[Int32]) -> Array[(@qinfo.Channel, Array[Int32])] raise CircuitError
 }
 
 pub(open) trait Qid : Id {

@@ -2,13 +2,11 @@
 package "Arcelyth/mqc/qinfo"
 
 import {
-  "Arcelyth/mqc/circuit/kernel",
   "Arcelyth/mqc/maths",
   "moonbitlang/core/debug",
 }
 
 // Values
-pub fn kraus_map(Channel) -> &@kernel.LinearKernel
 
 // Errors
 #derive(@debug.Debug)
@@ -33,7 +31,6 @@ pub fn Channel::amplitude_damp(Double) -> Self raise ChannelError
 pub fn Channel::apply(Self, @maths.Matrix[@maths.Complex]) -> @maths.Matrix[@maths.Complex] raise ChannelError
 pub fn Channel::arity(Self) -> Int32
 pub fn Channel::dim(Self) -> Array[UInt32]
-pub fn Channel::kernels(Self) -> Iter[&@kernel.LinearKernel]
 pub fn Channel::kraus(ArrayView[@maths.Matrix[@maths.Complex]], name? : String, tolerance? : Double) -> Self raise ChannelError
 pub fn Channel::kraus_operators(Self) -> Iter[@maths.Matrix[@maths.Complex]]
 pub fn Channel::mixture(ArrayView[(Double, @maths.Matrix[@maths.Complex])], name? : String, tolerance? : Double) -> Self raise ChannelError
