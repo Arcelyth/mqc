@@ -4,6 +4,16 @@ This file records notable changes to MQC.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-30
+
+### Added
+
+- Import OpenQASM 2.0 circuits with `@qasm2.loads`. The importer provides
+  `qelib1.inc` and accepts a resolver for other includes. Parse errors report
+  the line and column.
+- Export supported qubit circuits as OpenQASM 2.0 with `@qasm2.serialize`.
+- Add an [example that loads and simulates an OpenQASM 2.0 Bell circuit](examples/load_qasm2).
+
 ## [0.2.0] - 2026-11-29
 
 ### Added
@@ -76,6 +86,7 @@ This file records notable changes to MQC.
 - State-vector simulation, shot sampling, and a Bell-state example.
 
 [Unreleased]: #unreleased
+[0.2.1]: https://mooncakes.io/docs/Arcelyth/mqc@0.2.1
 [0.2.0]: https://mooncakes.io/docs/Arcelyth/mqc@0.2.0
 [0.1.6]: https://mooncakes.io/docs/Arcelyth/mqc@0.1.6
 [0.1.3]: https://mooncakes.io/docs/Arcelyth/mqc@0.1.3
