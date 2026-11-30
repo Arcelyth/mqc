@@ -2,10 +2,12 @@
 package "Arcelyth/mqc/qasm2"
 
 import {
+  "Arcelyth/mqc/circuit",
   "moonbitlang/core/debug",
 }
 
 // Values
+pub fn loads(String, resolve_include? : (String) -> String?, max_wires? : Int32, max_instructions? : Int32) -> @circuit.Circuit[@circuit.QubitId] raise Qasm2Error
 
 // Errors
 #derive(@debug.Debug)
