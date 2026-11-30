@@ -589,6 +589,61 @@ fn Parser::expression(
   min_binding : Int32,
   depth : Int32,
 ) -> Expr raise Qasm2Error {
-  // TODO
-  panic()
+  let token = self.lexer.next()
+  guard depth < 256 else {
+    raise token.span.error("parameter expression is too deeply nested")
+  }
+
+  let mut left = match token.kind {
+    Integer | Real => {
+      let value = @string.parse_double(self.text(token)) catch {
+        _ => raise token.span.error("invalid numeric literal")
+      }
+      Constant(finite(value, token.span))
+    }
+    Pi => Constant(@math.PI)
+    Identifier => {
+      let name = self.text(token).to_owned()
+      guard params.get(name) is Some(index) else {
+        raise token.span.error("'\{name}' is not a formal parameter")
+      }
+      Parameter(index)
+    }
+    Minus => {
+      let operand = self.expression(params, 5, depth + 1)
+      unary_expression(Minus, operand, token.span)
+    }
+    LeftParen => {
+      let expr = self.expression(params, 0, depth + 1)
+      ignore(self.expect(RightParen, "')'"))
+      expr
+    }
+    Sin | Cos | Tan | Exp | Ln | Sqrt => {
+      ignore(self.expect(LeftParen, "'('"))
+      let operand = self.expression(params, 0, depth + 1)
+      ignore(self.expect(RightParen, "')'"))
+      unary_expression(token.kind, operand, token.span)
+    }
+    _ => raise token.span.error("expected a parameter expression")
+  }
+  while true {
+    let operator = self.lexer.peek()
+    let (left_binding, right_binding) = match operator.kind {
+      Plus | Minus => (1, 2)
+      Star | Slash => (3, 4)
+      Caret => (6, 6)
+      _ => break
+    }
+    if left_binding < min_binding {
+      break
+    }
+    ignore(self.lexer.next())
+    let right = self.expression(params, right_binding, depth + 1)
+    left = match (left, right) {
+      (Constant(a), Constant(b)) =>
+        Constant(apply_binary(operator.kind, a, b, operator.span))
+      _ => Binary(operator.kind, left, right)
+    }
+  }
+  left
 }

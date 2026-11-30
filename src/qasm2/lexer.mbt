@@ -10,6 +10,11 @@ priv struct Span {
 }
 
 ///|
+fn Span::error(self : Span, message : String) -> Qasm2Error {
+  Parse(message~, line=self.line, column=self.column)
+}
+
+///|
 #derive(Eq, Debug)
 priv enum TokenKind {
   OpenQasm
