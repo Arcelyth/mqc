@@ -19,30 +19,9 @@ priv struct Parser {
 }
 
 ///|
-#derive(Eq)
-priv enum RegisterKind {
-  Quantum
-  Classical
-}
-
-///|
-priv struct Register {
-  name : String
-  kind : RegisterKind
-  start : Int32
-  size : Int32
-}
-
-///|
 priv enum Symbol {
   WireRegister(Register)
   Gate(GateDefinition)
-}
-
-///|
-priv struct Operand {
-  register : Register
-  index : Int32?
 }
 
 ///|
@@ -89,6 +68,21 @@ fn Parser::natural(self : Parser) -> Int32 raise Qasm2Error {
   @string.parse_int(self.text(token)) catch {
     _ => raise token.span.error("integer out of range")
   }
+}
+
+///|
+fn Parser::emit(
+  self : Parser,
+  instructions : Array[@circuit.Instruction[@circuit.Qubit]],
+  operation : @circuit.Operation[@circuit.Qubit],
+  qubits : Array[@circuit.Qubit],
+  span : Span,
+) -> Unit raise Qasm2Error {
+  self.reserve(span)
+  let instruction = @circuit.Instruction::new(operation, qubits) catch {
+    error => raise span.error(@debug.to_string(error))
+  }
+  instructions.push(instruction)
 }
 
 ///|
@@ -255,8 +249,11 @@ fn Parser::operand(
 ///|
 /// Parses a comma-separated list of register operands.
 fn Parser::operands(self : Parser) -> Array[Operand] raise Qasm2Error {
-  // TODO
-  panic()
+  let operands = [self.operand(Quantum)]
+  while self.eat(Comma) {
+    operands.push(self.operand(Quantum))
+  }
+  operands
 }
 
 ///|
@@ -276,8 +273,49 @@ fn Parser::quantum_operation(
   token : Token,
   instructions : Array[@circuit.Instruction[@circuit.Qubit]],
 ) -> Unit raise Qasm2Error {
-  // TODO
-  panic()
+  let span = token.span
+  match token.kind {
+    Measure => {
+      let source = self.operand(Quantum)
+      ignore(self.expect(Arrow, "'->'"))
+      let target = self.operand(Classical)
+      ignore(self.expect(Semicolon, "';'"))
+      guard (source.index is None) == (target.index is None) &&
+        source.width() == target.width() else {
+        raise span.error(
+          "measurement requires two bits or two equally sized registers",
+        )
+      }
+
+      for i in 0..<source.width() {
+        self.reserve(span)
+        let qubits = [qubit(source.at(i))]
+        let key = bit_key(target.register.name, target.index.unwrap_or(i))
+        let instruction = try {
+          let measurement = @circuit.measure(qubits, key~)
+          @circuit.Instruction::new(measurement.operation(), qubits, clbits=[
+            clbit(target.at(i)),
+          ])
+        } catch {
+          error => raise span.error(@debug.to_string(error))
+        }
+        instructions.push(instruction)
+      }
+    }
+    Reset => {
+      let operand = self.operand(Quantum)
+      ignore(self.expect(Semicolon, "';'"))
+      for i in 0..<operand.width() {
+        self.emit(
+          instructions,
+          Channel(reset_channel),
+          [qubit(operand.at(i))],
+          span,
+        )
+      }
+    }
+    _ => self.apply_gate(token, instructions)
+  }
 }
 
 ///|
@@ -290,8 +328,40 @@ fn Parser::quantum_operation(
 /// if (c == 3) cx q[0], q[1];
 /// ```
 fn Parser::if_statement(self : Parser, span : Span) -> Unit raise Qasm2Error {
-  // TODO
-  panic()
+  ignore(self.expect(LeftParen, "'('"))
+  let register = self.register(Classical)
+  ignore(self.expect(EqualEqual, "'=='"))
+  let literal = self.expect(Integer, "a nonnegative integer")
+  let value = @string.parse_bigint(self.text(literal)) catch {
+    _ => raise literal.span.error("invalid comparison value")
+  }
+  ignore(self.expect(RightParen, "')'"))
+
+  let body = []
+  self.quantum_operation(self.lexer.next(), body)
+  if body.is_empty() {
+    return
+  }
+
+  // Making IfElse circuit.
+  let condition = {
+    register,
+    expected: @bigint.BigInt::to_string(value, radix=2),
+  }
+  let branch = try {
+    let branch = @circuit.Circuit::new([])
+    branch.if_else(
+      condition,
+      @circuit.Circuit::from_op(body),
+      @circuit.Circuit::new([]),
+    )
+    branch
+  } catch {
+    error => raise span.error(@debug.to_string(error))
+  }
+  for instruction in branch.instructions() {
+    self.instructions.push(instruction)
+  }
 }
 
 ///|
@@ -440,6 +510,76 @@ fn Parser::gate_body(
     body.push({ gate, arguments, operands, })
   }
   body
+}
+
+///|
+fn Parser::apply_gate(
+  self : Parser,
+  token : Token,
+  instructions : Array[@circuit.Instruction[@circuit.Qubit]],
+) -> Unit raise Qasm2Error {
+  let span = token.span
+  let gate = self.resolve_gate(token)
+  let arguments = self
+    .arguments(token, gate, Map([]))
+    .map(expr => expr.evaluate([], span, 0))
+
+  let operands = self.operands()
+  ignore(self.expect(Semicolon, "';'"))
+  validate_gate_arity(gate, operands.length(), span)
+  let width = broadcast_width(operands, span)
+  for i in 0..<width {
+    let indices = operands.map(operand => operand.at(i))
+    validate_distinct(indices, span)
+    self.expand_gate(instructions, gate, arguments, indices.map(qubit), span, 0)
+  }
+}
+
+///|
+/// Recursively expands a gate definition into circuit instructions.
+fn Parser::expand_gate(
+  self : Parser,
+  instructions : Array[@circuit.Instruction[@circuit.Qubit]],
+  gate : GateDefinition,
+  arguments : Array[Double],
+  qubits : Array[@circuit.Qubit],
+  span : Span,
+  depth : Int32,
+) -> Unit raise Qasm2Error {
+  guard depth < 256 else {
+    raise span.error("gate expansion is too deeply nested")
+  }
+  match gate.body {
+    Standard(make) =>
+      self.emit(
+        instructions,
+        Gate(@gate.Gate::standard(make(arguments))),
+        qubits,
+        span,
+      )
+    Defined(body) => {
+      // An empty gate still consumes expansion budget, including when nested.
+      if body.is_empty() {
+        self.reserve(span)
+      }
+      for call in body {
+        let values = call.arguments.map(expr => {
+          expr.evaluate(arguments, span, 0)
+        })
+        let targets = call.operands.map(index => qubits[index])
+        self.expand_gate(
+          instructions,
+          call.gate,
+          values,
+          targets,
+          span,
+          depth + 1,
+        )
+      }
+    }
+    Undefined(name) =>
+      raise span.error("opaque gate '\{name}' has no implementation")
+  }
 }
 
 ///|
