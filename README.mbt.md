@@ -1,6 +1,10 @@
 # MQC
 
-Quantum computing library for MoonBit.
+MQC is a quantum computing library for MoonBit. 
+You can build circuits with standard or
+custom gates, simulate state vectors and density matrices, and sample ideal or
+noisy measurement outcomes.
+MQC also supports importing and exporting circuits in OpenQASM 2.0.
 
 ## Getting Started
 
@@ -36,8 +40,14 @@ Results:
 m=01100101011011111010
 ```
 
-See more examples [here](https://github.com/Arcelyth/mqc/tree/main/examples).
-See document [here](https://mooncakes.io/docs/Arcelyth/mqc).
+See more examples [here](https://github.com/Arcelyth/mqc/tree/main/examples). <br> 
+You can explore tutorial from [MQC website](https://arcelyth.github.io/mqc-web/?page=getting-started).
+
+## Learn more
+
+[Document](https://arcelyth.github.io/mqc-web/?page=documentation) \[WIP\] <br>
+[API changes](./CHANGELOG.md). <br>
+[API references in mooncakes.io](https://mooncakes.io/docs/Arcelyth/mqc)
 
 ## LICENSE
 [MIT](./LICENSE)
