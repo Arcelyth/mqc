@@ -295,6 +295,25 @@ fn Parser::if_statement(self : Parser, span : Span) -> Unit raise Qasm2Error {
 }
 
 ///|
+/// Parse QASM2's formal parameters.
+/// For example: the `theta`, `phi` in gate my_gate(theta, phi) a, b {...}
+fn Parser::formals(self : Parser) -> Map[String, Int32] raise Qasm2Error {
+  let names = Map([])
+  while true {
+    let token = self.expect(Identifier, "a formal argument name")
+    let name = self.text(token).to_owned()
+    guard !names.contains(name) else {
+      raise token.span.error("duplicate formal argument '\{name}'")
+    }
+    names[name] = names.length()
+    if !self.eat(Comma) {
+      break
+    }
+  }
+  names
+}
+
+///|
 /// Parses a gate declaration or an opaque gate declaration.
 ///
 /// Gate definition syntax:
@@ -309,6 +328,127 @@ fn Parser::declare_gate(
   self : Parser,
   is_opaque~ : Bool,
 ) -> Unit raise Qasm2Error {
+  let token = self.expect(Identifier, "a gate name")
+  let name = self.text(token).to_owned()
+  let params = if self.eat(LeftParen) && !self.eat(RightParen) {
+    let params = self.formals()
+    ignore(self.expect(RightParen, "')'"))
+    params
+  } else {
+    Map([])
+  }
+
+  let qubits = self.formals()
+  for formal, _ in qubits {
+    guard !params.contains(formal) else {
+      raise token.span.error("duplicate formal argument '\{formal}'")
+    }
+  }
+  let body = if is_opaque {
+    ignore(self.expect(Semicolon, "';'"))
+    Undefined(name)
+  } else {
+    ignore(self.expect(LeftBrace, "'{'"))
+    Defined(self.gate_body(params, qubits))
+  }
+  self.declare_symbol(
+    name,
+    Gate({ num_params: params.length(), num_qubits: qubits.length(), body, }),
+    token.span,
+  )
+}
+
+///|
+fn Parser::formal_operands(
+  self : Parser,
+  qubits : Map[String, Int32],
+) -> Array[Int32] raise Qasm2Error {
+  let operands = []
+  while true {
+    let token = self.expect(Identifier, "a formal qubit")
+    let name = self.text(token).to_owned()
+    guard qubits.get(name) is Some(index) else {
+      raise token.span.error("'\{name}' is not a formal qubit")
+    }
+    operands.push(index)
+    if !self.eat(Comma) {
+      break
+    }
+  }
+  operands
+}
+
+///|
+fn Parser::resolve_gate(
+  self : Parser,
+  token : Token,
+) -> GateDefinition raise Qasm2Error {
+  guard token.is_gate() else {
+    raise token.span.error("expected a gate invocation")
+  }
+
+  let name = self.text(token).to_owned()
+  guard self.symbols.get(name) is Some(Gate(gate)) else {
+    raise token.span.error("'\{name}' is not a declared gate")
+  }
+  gate
+}
+
+///|
+fn Parser::arguments(
+  self : Parser,
+  token : Token,
+  gate : GateDefinition,
+  params : Map[String, Int32],
+) -> Array[Expr] raise Qasm2Error {
+  let arguments = []
+  if token.kind != CX && self.eat(LeftParen) && !self.eat(RightParen) {
+    arguments.push(self.expression(params, 0, 0))
+    while self.eat(Comma) {
+      arguments.push(self.expression(params, 0, 0))
+    }
+    ignore(self.expect(RightParen, "')'"))
+  }
+  guard arguments.length() == gate.num_params else {
+    raise token.span.error(
+      "expected \{gate.num_params} gate parameters, found \{arguments.length()}",
+    )
+  }
+  arguments
+}
+
+///|
+fn Parser::gate_body(
+  self : Parser,
+  params : Map[String, Int32],
+  qubits : Map[String, Int32],
+) -> Array[GateCall] raise Qasm2Error {
+  let body = []
+  while !self.eat(RightBrace) {
+    let token = self.lexer.next()
+    if token.kind == Barrier {
+      ignore(self.formal_operands(qubits))
+      ignore(self.expect(Semicolon, "';'"))
+      continue
+    }
+    let gate = self.resolve_gate(token)
+    let arguments = self.arguments(token, gate, params)
+    let operands = self.formal_operands(qubits)
+    ignore(self.expect(Semicolon, "';'"))
+    validate_gate_arity(gate, operands.length(), token.span)
+    validate_distinct(operands, token.span)
+    body.push({ gate, arguments, operands, })
+  }
+  body
+}
+
+///|
+fn Parser::expression(
+  self : Parser,
+  params : Map[String, Int32],
+  min_binding : Int32,
+  depth : Int32,
+) -> Expr raise Qasm2Error {
   // TODO
   panic()
 }

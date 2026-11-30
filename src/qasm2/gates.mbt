@@ -22,3 +22,28 @@ priv struct GateCall {
 
 ///|
 let qelib1 : Array[(String, GateDefinition)] = []
+
+///|
+fn validate_gate_arity(
+  gate : GateDefinition,
+  size : Int32,
+  span : Span,
+) -> Unit raise Qasm2Error {
+  guard size == gate.num_qubits else {
+    raise span.error("expected \{gate.num_qubits} gate operands, found \{size}")
+  }
+}
+
+///|
+fn validate_distinct(
+  operands : Array[Int32],
+  span : Span,
+) -> Unit raise Qasm2Error {
+  let seen = Map([])
+  for index in operands {
+    guard !seen.contains(index) else {
+      raise span.error("gate operands must refer to distinct qubits")
+    }
+    seen[index] = ()
+  }
+}

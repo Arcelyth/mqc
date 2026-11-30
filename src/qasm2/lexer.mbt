@@ -62,6 +62,11 @@ priv struct Token {
 }
 
 ///|
+fn Token::is_gate(self : Token) -> Bool {
+  self.kind == U || self.kind == CX || self.kind == Identifier
+}
+
+///|
 priv struct Lexer {
   source : String
   mut offset : Int32
