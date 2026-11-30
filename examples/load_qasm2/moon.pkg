@@ -1,0 +1,6 @@
+import {
+  "Arcelyth/mqc",
+  "Arcelyth/mqc/qasm2",
+}
+
+pkgtype(kind: "executable")
