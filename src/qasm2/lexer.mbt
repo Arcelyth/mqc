@@ -71,7 +71,6 @@ priv struct Lexer {
 }
 
 ///|
-#warnings("-unused_value")
 fn Lexer::new(source : String) -> Lexer {
   { source, offset: 0, line: 1, column: 1, lookahead: None, }
 }
@@ -87,7 +86,6 @@ fn Lexer::peek(self : Lexer) -> Token raise Qasm2Error {
 }
 
 ///|
-#warnings("-unused_value")
 fn Lexer::next(self : Lexer) -> Token raise Qasm2Error {
   let token = self.peek()
   self.lookahead = None
