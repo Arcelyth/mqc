@@ -17,6 +17,9 @@ pub(all) suberror Qasm2Error {
 }
 
 // Types and methods
+type Parser
+pub fn Parser::new(String, resolve_include? : (String) -> String?, max_wires? : Int32, max_instructions? : Int32) -> Self
+pub fn Parser::parse(Self) -> @circuit.Circuit[@circuit.QubitId] raise Qasm2Error
 
 // Type aliases
 

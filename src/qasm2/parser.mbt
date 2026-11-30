@@ -4,7 +4,7 @@
 ///
 /// The parser consumes tokens from the lexer, maintains a symbol table,
 /// and produces a flat sequence of circuit instructions.
-priv struct Parser {
+struct Parser {
   mut lexer : Lexer
   symbols : Map[String, Symbol]
   mut num_qubits : Int32
@@ -14,8 +14,74 @@ priv struct Parser {
   resolve_include : ((String) -> String?)?
   includes : Array[String]
   max_wires : Int32
-  /// Remaining wires.
+  /// Remaining expanded instructions.
   mut remaining : Int32
+  mut started : Bool
+}
+
+///|
+/// Create a parser for one OpenQASM 2.0 source. The resolver supplies source
+/// for custom includes. The limits apply to declared wires and expanded
+/// instructions.
+pub fn Parser::new(
+  source : String,
+  resolve_include? : (String) -> String?,
+  max_wires~ : Int32 = 100_000,
+  max_instructions~ : Int32 = 100_000,
+) -> Parser {
+  {
+    lexer: Lexer::new(source),
+    symbols: {
+      "U": Gate(u_gate),
+      "CX": Gate(fixed_gate(@gate.StandardGate::CX)),
+    },
+    num_qubits: 0,
+    num_clbits: 0,
+    instructions: [],
+    resolve_include,
+    includes: [],
+    max_wires,
+    remaining: max_instructions,
+    started: false,
+  }
+}
+
+///|
+/// Consume this parser and build a circuit. Each parser accepts one parse call.
+pub fn Parser::parse(
+  self : Parser,
+) -> @circuit.Circuit[@circuit.Qubit] raise Qasm2Error {
+  guard !self.started else {
+    raise Parse(message="parser has already been used", line=1, column=1)
+  }
+  self.started = true
+  let start = self.lexer.peek().span
+  guard self.max_wires >= 0 && self.remaining >= 0 else {
+    raise start.error("parser limits must be nonnegative")
+  }
+  ignore(self.expect(OpenQasm, "'OPENQASM'"))
+  let version = self.expect(Real, "version 2.0")
+  guard self.text(version) == "2.0" else {
+    raise version.span.error("only OpenQASM version 2.0 is supported")
+  }
+  ignore(self.expect(Semicolon, "';'"))
+  let first_statement = self.lexer.peek()
+  guard first_statement.kind != Eof else {
+    raise first_statement.span.error(
+      "expected a statement after the version header",
+    )
+  }
+
+  self.program()
+  let qubits = Array::makei(self.num_qubits, qubit)
+  let clbits = Array::makei(self.num_clbits, clbit)
+  try {
+    let circuit = @circuit.Circuit::new(qubits, clbits~)
+    circuit.extend_ops(self.instructions)
+    circuit
+  } catch {
+    error => raise start.error(@debug.to_string(error))
+  }
 }
 
 ///|
