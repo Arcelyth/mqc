@@ -1,4 +1,5 @@
 ///|
+#derive(Eq, Debug)
 priv enum ParamOp {
   Plus
   Minus
@@ -7,6 +8,7 @@ priv enum ParamOp {
 }
 
 ///|
+#derive(Eq, Debug)
 enum ParamExpr {
   Constant(Double)
   Symbol(Parameter)

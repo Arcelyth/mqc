@@ -11,7 +11,7 @@ let imag : @maths.Complex = @maths.Complex::new(0.0, 1.0)
 let half_sqrt_two : Double = 0.7071067811865475244
 
 ///|
-pub fn StandardGate::matrix(self : StandardGate) -> @maths.CMat {
+pub fn StandardGate::matrix(self : StandardGate) -> @maths.CMat raise GateError {
   match self {
     I => identity
     X => x_gate
@@ -26,9 +26,12 @@ pub fn StandardGate::matrix(self : StandardGate) -> @maths.CMat {
     SXdg => sxdg_gate
     Phase(theta) => phase_matrix(@maths.Complex::exp_i(theta))
     R(theta, phi) => r_matrix(theta, phi)
-    RX(theta) => pauli_rotation(theta, 1, flips=1, negates=0, phase=one)
-    RY(theta) => pauli_rotation(theta, 1, flips=1, negates=1, phase=imag)
-    RZ(theta) => pauli_rotation(theta, 1, flips=0, negates=1, phase=one)
+    RX(theta) =>
+      pauli_rotation(theta.to_angle(), 1, flips=1, negates=0, phase=one)
+    RY(theta) =>
+      pauli_rotation(theta.to_angle(), 1, flips=1, negates=1, phase=imag)
+    RZ(theta) =>
+      pauli_rotation(theta.to_angle(), 1, flips=0, negates=1, phase=one)
     U(theta, phi, lambda) => u_matrix(theta, phi, lambda, one)
     CH => ch_gate
     CX => cx_gate

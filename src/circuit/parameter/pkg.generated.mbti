@@ -16,6 +16,7 @@ pub(all) suberror ParameterError {
 pub fn ParameterError::to_repr(Self) -> @debug.Repr
 
 // Types and methods
+#derive(Eq, @debug.Debug)
 type ParamExpr
 pub fn ParamExpr::assign(Self, Map[Parameter, Self]) -> Self raise ParameterError
 pub fn ParamExpr::constant(Double) -> Self

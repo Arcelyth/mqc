@@ -48,29 +48,25 @@ fn execute_gate(
   operation : @circuit.Operation[Int32],
   targets : Array[Int32],
 ) -> Unit raise StateError {
-  let gate = checked_unitary(operation, targets, state.shape)
-  @kernel.apply_local(
-    state.re,
-    state.im,
-    state.shape,
-    strides,
-    @kernel.Kernel::from_gate(gate),
-    targets,
-  )
+  let kernel = checked_unitary_kernel(operation, targets, state.shape)
+  @kernel.apply_local(state.re, state.im, state.shape, strides, kernel, targets)
 }
 
 ///|
-fn checked_unitary(
+fn checked_unitary_kernel(
   operation : @circuit.Operation[Int32],
   targets : Array[Int32],
   shape : @maths.Shape,
-) -> @gate.Gate raise StateError {
+) -> @kernel.Kernel raise StateError {
   guard operation.gate() is Some(gate) else {
     raise InvalidGate("unsupported operation: " + operation.name())
   }
 
   check_target_shape(gate.shape(), targets, shape)
-  gate
+  @kernel.Kernel::from_gate(gate) catch {
+    @gate.GateError::InvalidGate(message)
+    | @gate.GateError::InvalidAngle(message) => raise InvalidGate(message)
+  }
 }
 
 ///|

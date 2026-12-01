@@ -22,13 +22,21 @@ pub using @circuit {
   type IfElse,
   type ForLoop,
   type WhileLoop,
+  type Parameter,
+  type ParamExpr,
 }
 
 ///|
 pub using @qinfo {type Channel, type ChannelError}
 
 ///|
-pub using @gate {type Gate, type GateError, type StandardGate, type UnitaryGate}
+pub using @gate {
+  type Gate,
+  type GateError,
+  trait RotationAngle,
+  type StandardGate,
+  type UnitaryGate,
+}
 
 ///|
 pub using @maths {type Complex}

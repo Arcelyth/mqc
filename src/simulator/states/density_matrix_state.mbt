@@ -130,8 +130,7 @@ pub fn DensityMatrixState::apply(
     return
   }
   let columns = targets.map(wire => wire + self.matrix.shape.length())
-  let gate = checked_unitary(operation, targets, self.matrix.shape)
-  let kernel = @kernel.Kernel::from_gate(gate)
+  let kernel = checked_unitary_kernel(operation, targets, self.matrix.shape)
   @kernel.apply_local(
     self.matrix.re,
     self.matrix.im,

@@ -26,6 +26,33 @@ pub fn Gate::standard(gate : StandardGate) -> Gate {
 }
 
 ///|
+pub fn Gate::parameters(self : Gate) -> Array[@parameter.Parameter] {
+  match self {
+    Standard(gate) => gate.parameters()
+    Controlled(target~, ..) => target.parameters()
+    Dense(..) | Monomial(..) => []
+  }
+}
+
+///|
+pub fn Gate::assign_parameters(
+  self : Gate,
+  bindings : Map[@parameter.Parameter, @parameter.ParamExpr],
+) -> Gate raise @parameter.ParameterError {
+  match self {
+    Standard(gate) => Standard(gate.assign_parameters(bindings))
+    Controlled(label~, shape~, target~, offset~) =>
+      Controlled(
+        label~,
+        shape~,
+        target=target.assign_parameters(bindings),
+        offset~,
+      )
+    Dense(..) | Monomial(..) => self
+  }
+}
+
+///|
 pub fn Gate::name(self : Gate) -> String {
   match self {
     Standard(gate) => gate.name()

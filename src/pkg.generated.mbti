@@ -3,6 +3,7 @@ package "Arcelyth/mqc"
 
 import {
   "Arcelyth/mqc/circuit",
+  "Arcelyth/mqc/circuit/parameter",
   "Arcelyth/mqc/gate",
   "Arcelyth/mqc/maths",
   "Arcelyth/mqc/noise",
@@ -31,11 +32,11 @@ pub fn[Q : @circuit.Qid] phase(Double, Q) -> @circuit.Instruction[Q] raise
 
 pub fn[Q : @circuit.Qid] reset(Q) -> @circuit.Instruction[Q] raise
 
-pub fn[Q : @circuit.Qid] rx(Double, Q) -> @circuit.Instruction[Q] raise
+pub fn[Q : @circuit.Qid] rx(&@gate.RotationAngle, Q) -> @circuit.Instruction[Q] raise
 
-pub fn[Q : @circuit.Qid] ry(Double, Q) -> @circuit.Instruction[Q] raise
+pub fn[Q : @circuit.Qid] ry(&@gate.RotationAngle, Q) -> @circuit.Instruction[Q] raise
 
-pub fn[Q : @circuit.Qid] rz(Double, Q) -> @circuit.Instruction[Q] raise
+pub fn[Q : @circuit.Qid] rz(&@gate.RotationAngle, Q) -> @circuit.Instruction[Q] raise
 
 pub fn[Q : @circuit.Qid] s(Q) -> @circuit.Instruction[Q] raise @circuit.CircuitError
 
@@ -113,6 +114,10 @@ pub using @simulator {type MeasurementRecords}
 
 pub using @circuit {type Operation}
 
+pub using @parameter {type ParamExpr}
+
+pub using @parameter {type Parameter}
+
 pub using @circuit {type QubitId as Qubit}
 
 pub using @circuit {type QubitId}
@@ -162,6 +167,8 @@ pub using @circuit {trait NoiseModel}
 pub using @circuit {trait Qid}
 
 pub using @result {trait ResultValue}
+
+pub using @gate {trait RotationAngle}
 
 pub using @simulator {trait Sampler}
 

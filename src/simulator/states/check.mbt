@@ -3,7 +3,8 @@
 fn check_instruction(
   instruction : @circuit.Instruction[Int32],
 ) -> Unit raise StateError {
-  if instruction.parameters().length() != 0 {
-    raise InvalidState("unbound parameters are not supported")
+  let names = instruction.parameters()
+  if !names.is_empty() {
+    raise InvalidState("unbound parameters: " + names.join(", "))
   }
 }

@@ -63,10 +63,9 @@ pub fn[Q : @circuit.Qid] t(
 
 ///|
 pub fn[Q : @circuit.Qid] rx(
-  angle : Double,
+  angle : &@gate.RotationAngle,
   target : Q,
 ) -> @circuit.Instruction[Q] raise {
-  check_angle(angle)
   @circuit.Instruction::new(
     Gate(@gate.Gate::standard(@gate.StandardGate::RX(angle))),
     [target],
@@ -75,10 +74,9 @@ pub fn[Q : @circuit.Qid] rx(
 
 ///|
 pub fn[Q : @circuit.Qid] ry(
-  angle : Double,
+  angle : &@gate.RotationAngle,
   target : Q,
 ) -> @circuit.Instruction[Q] raise {
-  check_angle(angle)
   @circuit.Instruction::new(
     Gate(@gate.Gate::standard(@gate.StandardGate::RY(angle))),
     [target],
@@ -87,10 +85,9 @@ pub fn[Q : @circuit.Qid] ry(
 
 ///|
 pub fn[Q : @circuit.Qid] rz(
-  angle : Double,
+  angle : &@gate.RotationAngle,
   target : Q,
 ) -> @circuit.Instruction[Q] raise {
-  check_angle(angle)
   @circuit.Instruction::new(
     Gate(@gate.Gate::standard(@gate.StandardGate::RZ(angle))),
     [target],

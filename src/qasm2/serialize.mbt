@@ -107,7 +107,15 @@ fn write_gate(
   let (name, angles) = match gate {
     I | X | Y | Z | H | S | Sdg | T | Tdg | CH | CX | CY | CZ | CCX =>
       (gate.name(), [])
-    RX(theta) | RY(theta) | RZ(theta) | CRZ(theta) => (gate.name(), [theta])
+    RX(theta) | RY(theta) | RZ(theta) => {
+      let value = theta.to_angle() catch {
+        @gate.GateError::InvalidAngle(message)
+        | @gate.GateError::InvalidGate(message) =>
+          raise UnsupportedInstruction(index~, message~)
+      }
+      (gate.name(), [value])
+    }
+    CRZ(theta) => (gate.name(), [theta])
     Phase(theta) => ("u1", [theta])
     CPhase(theta) => ("cu1", [theta])
     U(theta, phi, lambda) => ("U", [theta, phi, lambda])

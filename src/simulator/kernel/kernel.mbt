@@ -22,7 +22,7 @@ pub fn Kernel::dense(matrix : @maths.CMat) -> Kernel {
 }
 
 ///|
-pub fn Kernel::from_gate(gate : @gate.Gate) -> Kernel {
+pub fn Kernel::from_gate(gate : @gate.Gate) -> Kernel raise @gate.GateError {
   match gate {
     Standard(gate) => {
       let matrix = standard_matrix(gate)
@@ -41,7 +41,9 @@ pub fn Kernel::from_gate(gate : @gate.Gate) -> Kernel {
 ///|
 /// The standard matrices put the first operand in the least significant bit.
 /// Local simulator blocks use the first operand as the most significant digit.
-fn standard_matrix(gate : @gate.StandardGate) -> @maths.CMat {
+fn standard_matrix(
+  gate : @gate.StandardGate,
+) -> @maths.CMat raise @gate.GateError {
   let matrix = gate.matrix()
   let size = matrix.rows()
   if size == 2 {

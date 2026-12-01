@@ -49,10 +49,11 @@ fn[Q] Operation::assign_parameters(
   bindings : Map[Parameter, ParamExpr],
 ) -> Operation[Q] raise {
   match self {
+    Gate(gate) => Gate(gate.assign_parameters(bindings))
     GlobalPhase(phase) =>
       GlobalPhase(GlobalPhase::new(phase.angle.assign(bindings)))
     ControlFlow(flow) => ControlFlow(flow.assign_parameters(bindings))
-    Gate(_) | Channel(_) | Measure(_) => self
+    Channel(_) | Measure(_) => self
   }
 }
 
@@ -63,12 +64,12 @@ fn[Q] Operation::parameters(self : Operation[Q]) -> Array[String] {
     ControlFlow(ForLoop(block)) => block.names.copy()
     ControlFlow(WhileLoop(block)) => block.names.copy()
     ControlFlow(Guarded(_, inner)) => inner.parameters()
-    GlobalPhase(phase) => {
-      let names = phase.angle.parameters().map(param => param.name())
+    Gate(_) | GlobalPhase(_) => {
+      let names = self.parameter_symbols().map(param => param.name())
       names.sort_by(String::lexical_compare)
       names
     }
-    Gate(_) | Channel(_) | Measure(_) => []
+    Channel(_) | Measure(_) => []
   }
 }
 
@@ -78,8 +79,8 @@ fn[Q] Operation::collect_symbols(
   symbols : Map[Parameter, Unit],
 ) -> Unit {
   match self {
-    GlobalPhase(phase) =>
-      for param in phase.angle.parameters() {
+    Gate(_) | GlobalPhase(_) =>
+      for param in self.parameter_symbols() {
         symbols[param] = ()
       }
     ControlFlow(Guarded(_, inner)) => inner.collect_symbols(symbols)
@@ -106,7 +107,8 @@ fn[Q] Operation::collect_symbols(
 ///|
 fn[Q] Operation::parameter_symbols(self : Operation[Q]) -> Array[Parameter] {
   match self {
-    Gate(_) | Channel(_) | Measure(_) => []
+    Gate(gate) => gate.parameters()
+    Channel(_) | Measure(_) => []
     GlobalPhase(phase) => phase.angle.parameters()
     ControlFlow(Guarded(_, inner)) => inner.parameter_symbols()
     ControlFlow(_) => {

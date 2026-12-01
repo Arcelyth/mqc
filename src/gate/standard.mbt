@@ -14,9 +14,9 @@ pub(all) enum StandardGate {
   SXdg
   Phase(Double)
   R(Double, Double)
-  RX(Double)
-  RY(Double)
-  RZ(Double)
+  RX(&RotationAngle)
+  RY(&RotationAngle)
+  RZ(&RotationAngle)
   U(Double, Double, Double)
   CH
   CX
@@ -51,6 +51,27 @@ pub extend StandardGate with Eq::{equal, not_equal}
 
 ///|
 pub extend StandardGate with @debug.Debug::{to_repr}
+
+///|
+fn StandardGate::parameters(self : StandardGate) -> Array[@parameter.Parameter] {
+  match self {
+    RX(angle) | RY(angle) | RZ(angle) => angle.expression().parameters()
+    _ => []
+  }
+}
+
+///|
+fn StandardGate::assign_parameters(
+  self : StandardGate,
+  bindings : Map[@parameter.Parameter, @parameter.ParamExpr],
+) -> StandardGate raise @parameter.ParameterError {
+  match self {
+    RX(angle) => RX(angle.expression().assign(bindings))
+    RY(angle) => RY(angle.expression().assign(bindings))
+    RZ(angle) => RZ(angle.expression().assign(bindings))
+    _ => self
+  }
+}
 
 ///|
 pub fn StandardGate::name(self : StandardGate) -> String {

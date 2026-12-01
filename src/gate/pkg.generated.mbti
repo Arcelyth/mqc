@@ -2,6 +2,7 @@
 package "Arcelyth/mqc/gate"
 
 import {
+  "Arcelyth/mqc/circuit/parameter",
   "Arcelyth/mqc/maths",
   "moonbitlang/core/debug",
 }
@@ -28,11 +29,13 @@ pub enum Gate {
 #alias(inverse)
 pub fn Gate::adjoint(Self) -> Self
 pub fn Gate::arity(Self) -> Int32
+pub fn Gate::assign_parameters(Self, Map[@parameter.Parameter, @parameter.ParamExpr]) -> Self raise @parameter.ParameterError
 pub fn Gate::controlled(Self, control_dimensions? : Array[UInt32], control_values? : Array[UInt32]) -> Self raise
 pub fn Gate::diagonal(String, Array[UInt32], Array[@maths.Complex]) -> Self raise
 pub fn Gate::dim(Self) -> Array[UInt32]
 pub fn Gate::monomial(String, Array[UInt32], Array[Int32], Array[@maths.Complex]) -> Self raise
 pub fn Gate::name(Self) -> String
+pub fn Gate::parameters(Self) -> Array[@parameter.Parameter]
 pub fn Gate::shape(Self) -> @maths.Shape
 pub fn Gate::size(Self) -> Int32
 pub fn Gate::standard(StandardGate) -> Self
@@ -55,9 +58,9 @@ pub(all) enum StandardGate {
   SXdg
   Phase(Double)
   R(Double, Double)
-  RX(Double)
-  RY(Double)
-  RZ(Double)
+  RX(&RotationAngle)
+  RY(&RotationAngle)
+  RZ(&RotationAngle)
   U(Double, Double, Double)
   CH
   CX
@@ -88,7 +91,7 @@ pub(all) enum StandardGate {
 }
 pub fn StandardGate::equal(Self, Self) -> Bool
 pub fn StandardGate::inverse(Self) -> Self
-pub fn StandardGate::matrix(Self) -> @maths.Matrix[@maths.Complex]
+pub fn StandardGate::matrix(Self) -> @maths.Matrix[@maths.Complex] raise GateError
 pub fn StandardGate::name(Self) -> String
 pub fn StandardGate::not_equal(Self, Self) -> Bool
 pub fn StandardGate::shape(Self) -> @maths.Shape
@@ -97,3 +100,10 @@ pub fn StandardGate::to_repr(Self) -> @debug.Repr
 // Type aliases
 
 // Traits
+pub trait RotationAngle {
+  fn to_angle(Self) -> Double raise GateError
+  fn expression(Self) -> @parameter.ParamExpr
+}
+pub impl RotationAngle for Int32
+pub impl RotationAngle for Double
+pub impl RotationAngle for @parameter.ParamExpr

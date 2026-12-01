@@ -26,5 +26,8 @@ test "serialize round-trips a Bell circuit with idle wires" {
     assert_eq(instruction.targets(), before[index].targets())
     assert_eq(instruction.clbits(), before[index].clbits())
   }
-  assert_true(after[2].gate() is Some(Standard(RZ(angle))) && angle == -1.0e-30)
+  guard after[2].gate() is Some(Standard(RZ(angle))) else {
+    fail("expected an RZ gate")
+  }
+  assert_eq(angle.to_angle(), -1.0e-30)
 }
