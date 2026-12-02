@@ -164,6 +164,8 @@ pub using @circuit {trait MeasurementRecord}
 
 pub using @circuit {trait NoiseModel}
 
+pub using @parameter {trait ParameterBindings}
+
 pub using @circuit {trait Qid}
 
 pub using @result {trait ResultValue}
@@ -173,5 +175,7 @@ pub using @gate {trait RotationAngle}
 pub using @simulator {trait Sampler}
 
 pub using @simulator {trait SimulationState}
+
+pub using @parameter {trait Sweepable}
 
 // Traits

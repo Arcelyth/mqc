@@ -55,3 +55,17 @@ pub fn ParameterTable::untrack_phase(Self, Array[Parameter]) -> Self
 // Type aliases
 
 // Traits
+pub(open) trait ParameterBindings {
+  fn pairs(Self) -> Iter[(Parameter, Double)]
+}
+pub impl ParameterBindings for Array[(Parameter, Double)]
+pub impl ParameterBindings for Map[Parameter, Double]
+pub impl ParameterBindings for (Parameter, Double)
+
+pub(open) trait Sweepable {
+  fn bindings(Self) -> Iter[&ParameterBindings]
+}
+pub impl[B : ParameterBindings] Sweepable for Array[B]
+pub impl[B : ParameterBindings] Sweepable for Iter[B]
+pub impl Sweepable for Map[Parameter, Double]
+pub impl Sweepable for (Parameter, Double)

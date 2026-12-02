@@ -3,6 +3,7 @@ package "Arcelyth/mqc/simulator"
 
 import {
   "Arcelyth/mqc/circuit",
+  "Arcelyth/mqc/circuit/parameter",
   "Arcelyth/mqc/maths",
   "Arcelyth/mqc/simulator/result",
   "Arcelyth/mqc/simulator/states",
@@ -25,9 +26,11 @@ type DensityMatrixSimulator
 pub fn DensityMatrixSimulator::name(Self) -> String
 pub fn DensityMatrixSimulator::new(seed? : UInt64) -> Self
 pub fn[Q : @circuit.Qid] DensityMatrixSimulator::run(Self, @circuit.Circuit[Q], repetitions? : Int32) -> SamplerResult raise
+pub fn[Q : @circuit.Qid] DensityMatrixSimulator::run_sweep(Self, @circuit.Circuit[Q], &@parameter.Sweepable, repetitions? : Int32) -> Array[Result[SamplerResult, Error]]
 pub fn[Q : @circuit.Qid] DensityMatrixSimulator::simulate(Self, @circuit.Circuit[Q], initial_state? : @states.DensityMatrixState) -> TrialResult[@states.DensityMatrixState] raise
 pub fn[Q : @circuit.Qid] DensityMatrixSimulator::simulate_batch(Self, Array[@circuit.Circuit[Q]]) -> Array[Result[TrialResult[@states.DensityMatrixState], Error]]
 pub fn[Q : @circuit.Qid] DensityMatrixSimulator::simulate_steps(Self, @circuit.Circuit[Q], (StepResult[@states.DensityMatrixState]) -> Unit raise, initial_state? : @states.DensityMatrixState) -> TrialResult[@states.DensityMatrixState] raise
+pub fn[Q : @circuit.Qid] DensityMatrixSimulator::simulate_sweep(Self, @circuit.Circuit[Q], &@parameter.Sweepable, initial_state? : @states.DensityMatrixState) -> Array[Result[TrialResult[@states.DensityMatrixState], Error]]
 pub fn DensityMatrixSimulator::simulator(Self) -> Simulator[@states.DensityMatrixState]
 pub impl Sampler for DensityMatrixSimulator
 
@@ -59,14 +62,17 @@ pub fn[S] Simulator::new(String, (Array[UInt32]) -> S raise) -> Self[S]
 pub fn[S : SimulationState, Q : @circuit.Qid] Simulator::simulate(Self[S], @circuit.Circuit[Q], initial_state? : S) -> TrialResult[S] raise
 pub fn[S : SimulationState, Q : @circuit.Qid] Simulator::simulate_batch(Self[S], Array[@circuit.Circuit[Q]]) -> Array[Result[TrialResult[S], Error]]
 pub fn[S : SimulationState, Q : @circuit.Qid] Simulator::simulate_steps(Self[S], @circuit.Circuit[Q], (StepResult[S]) -> Unit raise, initial_state? : S) -> TrialResult[S] raise
+pub fn[S : SimulationState, Q : @circuit.Qid] Simulator::simulate_sweep(Self[S], @circuit.Circuit[Q], &@parameter.Sweepable, initial_state? : S) -> Array[Result[TrialResult[S], Error]]
 
 type StateVectorSimulator
 pub fn StateVectorSimulator::name(Self) -> String
 pub fn StateVectorSimulator::new(seed? : UInt64) -> Self
 pub fn[Q : @circuit.Qid] StateVectorSimulator::run(Self, @circuit.Circuit[Q], repetitions? : Int32) -> SamplerResult raise
+pub fn[Q : @circuit.Qid] StateVectorSimulator::run_sweep(Self, @circuit.Circuit[Q], &@parameter.Sweepable, repetitions? : Int32) -> Array[Result[SamplerResult, Error]]
 pub fn[Q : @circuit.Qid] StateVectorSimulator::simulate(Self, @circuit.Circuit[Q], initial_state? : @states.StateVectorState) -> TrialResult[@states.StateVectorState] raise
 pub fn[Q : @circuit.Qid] StateVectorSimulator::simulate_batch(Self, Array[@circuit.Circuit[Q]]) -> Array[Result[TrialResult[@states.StateVectorState], Error]]
 pub fn[Q : @circuit.Qid] StateVectorSimulator::simulate_steps(Self, @circuit.Circuit[Q], (StepResult[@states.StateVectorState]) -> Unit raise, initial_state? : @states.StateVectorState) -> TrialResult[@states.StateVectorState] raise
+pub fn[Q : @circuit.Qid] StateVectorSimulator::simulate_sweep(Self, @circuit.Circuit[Q], &@parameter.Sweepable, initial_state? : @states.StateVectorState) -> Array[Result[TrialResult[@states.StateVectorState], Error]]
 pub fn StateVectorSimulator::simulator(Self) -> Simulator[@states.StateVectorState]
 pub impl Sampler for StateVectorSimulator
 
@@ -110,6 +116,7 @@ pub using @result {trait ResultValue}
 // Traits
 pub(open) trait Sampler {
   fn[Q : @circuit.Qid] run(Self, @circuit.Circuit[Q], repetitions? : Int32) -> SamplerResult raise
+  fn[Q : @circuit.Qid] run_sweep(Self, @circuit.Circuit[Q], &@parameter.Sweepable, repetitions? : Int32) -> Array[Result[SamplerResult, Error]] = _
 }
 
 pub(open) trait SimulationState {

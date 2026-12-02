@@ -56,6 +56,16 @@ pub fn[Q : @circuit.Qid] DensityMatrixSimulator::simulate_batch(
 }
 
 ///|
+pub fn[Q : @circuit.Qid] DensityMatrixSimulator::simulate_sweep(
+  self : DensityMatrixSimulator,
+  circuit : @circuit.Circuit[Q],
+  sweep : &@circuit.Sweepable,
+  initial_state? : DensityMatrixState,
+) -> Array[Result[TrialResult[DensityMatrixState], Error]] {
+  self.engine.simulate_sweep(circuit, sweep, initial_state?)
+}
+
+///|
 /// Terminal measurements reuse one final distribution. Other circuits run once per shot.
 pub impl Sampler for DensityMatrixSimulator with fn run(
   self,
@@ -103,4 +113,4 @@ fn density_terminal_probabilities(
 }
 
 ///|
-pub extend DensityMatrixSimulator with Sampler::{run}
+pub extend DensityMatrixSimulator with Sampler::{run, run_sweep}

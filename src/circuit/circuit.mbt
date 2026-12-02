@@ -581,13 +581,13 @@ pub fn[Q] Circuit::set_global_phase(
 /// Assign real values to a subset of the circuit's free parameters.
 pub fn[Q] Circuit::bind(
   self : Circuit[Q],
-  values : Map[Parameter, Double],
+  values : &ParameterBindings,
   strict~ : Bool = true,
 ) -> Unit raise {
-  self.assign_parameters(
-    values.map((_, value) => ParamExpr::constant(value)),
-    strict~,
+  let bindings = Map::from_iter(
+    values.pairs().map(pair => (pair.0, ParamExpr::constant(pair.1))),
   )
+  self.assign_parameters(bindings, strict~)
 }
 
 ///|

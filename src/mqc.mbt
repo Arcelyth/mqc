@@ -24,6 +24,8 @@ pub using @circuit {
   type WhileLoop,
   type Parameter,
   type ParamExpr,
+  trait ParameterBindings,
+  trait Sweepable,
 }
 
 ///|

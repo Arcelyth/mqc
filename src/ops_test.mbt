@@ -15,7 +15,7 @@ test "RX, RY, and RZ binding parameters" {
   assert_true(before[1].gate() is Some(Standard(RY(_))))
   assert_true(before[2].gate() is Some(Standard(RZ(_))))
 
-  circuit.bind(Map([(offset, 0.25)]))
+  circuit.bind((offset, 0.25))
   assert_eq(circuit.parameters(), [theta])
   circuit.bind(Map([(theta, 0.5)]))
   assert_eq(circuit.parameters(), [])

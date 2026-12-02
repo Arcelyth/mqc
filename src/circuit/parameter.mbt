@@ -4,4 +4,6 @@ pub using @parameter {
   type ParamExpr,
   type ParameterId,
   type ParameterError,
+  trait ParameterBindings,
+  trait Sweepable,
 }

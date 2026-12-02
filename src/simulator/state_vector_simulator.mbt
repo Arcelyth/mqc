@@ -55,6 +55,16 @@ pub fn[Q : @circuit.Qid] StateVectorSimulator::simulate_batch(
 }
 
 ///|
+pub fn[Q : @circuit.Qid] StateVectorSimulator::simulate_sweep(
+  self : StateVectorSimulator,
+  circuit : @circuit.Circuit[Q],
+  sweep : &@circuit.Sweepable,
+  initial_state? : StateVectorState,
+) -> Array[Result[TrialResult[StateVectorState], Error]] {
+  self.engine.simulate_sweep(circuit, sweep, initial_state?)
+}
+
+///|
 pub impl Sampler for StateVectorSimulator with fn run(
   self,
   circuit,
@@ -85,4 +95,4 @@ pub impl Sampler for StateVectorSimulator with fn run(
 }
 
 ///|
-pub extend StateVectorSimulator with Sampler::{run}
+pub extend StateVectorSimulator with Sampler::{run, run_sweep}

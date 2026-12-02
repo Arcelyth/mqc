@@ -38,7 +38,7 @@ pub fn[Q] Circuit::add_clbit(Self[Q], ClbitId) -> Unit raise CircuitError
 pub fn[Q : Qid] Circuit::adjoint(Self[Q]) -> Self[Q] raise CircuitError
 pub fn[Q : Qid] Circuit::append(Self[Q], Instruction[Q]) -> Unit raise CircuitError
 pub fn[Q] Circuit::assign_parameters(Self[Q], Map[@parameter.Parameter, @parameter.ParamExpr], strict? : Bool) -> Unit raise
-pub fn[Q] Circuit::bind(Self[Q], Map[@parameter.Parameter, Double], strict? : Bool) -> Unit raise
+pub fn[Q] Circuit::bind(Self[Q], &@parameter.ParameterBindings, strict? : Bool) -> Unit raise
 pub fn[Q] Circuit::clbit_index(Self[Q], ClbitId) -> Int32?
 pub fn[Q] Circuit::clbits(Self[Q]) -> Array[ClbitId]
 pub fn[Q : Qid] Circuit::concat(Self[Q], Self[Q]) -> Self[Q] raise CircuitError
@@ -199,6 +199,10 @@ pub using @parameter {type Parameter}
 pub using @parameter {type ParameterError}
 
 pub using @parameter {type ParameterId}
+
+pub using @parameter {trait ParameterBindings}
+
+pub using @parameter {trait Sweepable}
 
 // Traits
 pub(open) trait Condition {

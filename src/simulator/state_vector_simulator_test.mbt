@@ -101,3 +101,54 @@ test "gates after repeated measurements use the collapsed state in every shot" {
   assert_true(unsupported_fast_path is Err(@states.StateError::InvalidState(_)))
   assert_eq(simulator.run(circuit, repetitions=0).records.shape(), (0, 1, 2))
 }
+
+///|
+test "state vector run_sweep keeps bindings and errors in input order" {
+  let q = @circuit.QubitId(0U)
+  let theta = @circuit.Parameter::new("theta")
+  let unknown = @circuit.Parameter::new("unknown")
+  let gate = @gate.Gate::standard(@gate.StandardGate::RY(theta.expr()))
+  let circuit = @circuit.Circuit::from_op([
+    @circuit.Instruction::new(Gate(gate), [q]),
+    @circuit.measure([q]),
+  ])
+  let simulator = @simulator.StateVectorSimulator::new(seed=0UL)
+  let results = simulator.run_sweep(
+    circuit,
+    [(theta, 0.0), (unknown, 0.5), (theta, 3.141592653589793)],
+    repetitions=2,
+  )
+  guard results is [Ok(first), Err(_), Ok(last)] else {
+    fail("expected two successful bindings around one invalid binding")
+  }
+  assert_eq(first.records.to_array(), [0, 0])
+  assert_eq(last.records.to_array(), [1, 1])
+  assert_eq(circuit.parameters(), [theta])
+}
+
+///|
+test "state vector simulate_sweep binds grouped parameter pairs" {
+  let q = @circuit.QubitId(0U)
+  let theta = @circuit.Parameter::new("theta")
+  let offset = @circuit.Parameter::new("offset")
+  let half_pi = 3.141592653589793 / 2.0
+  let gate = @gate.Gate::standard(
+    @gate.StandardGate::RY(theta.expr() + offset.expr()),
+  )
+  let circuit = @circuit.Circuit::from_op([
+    @circuit.Instruction::new(Gate(gate), [q]),
+  ])
+  let simulator = @simulator.StateVectorSimulator::new()
+  let results = simulator.simulate_sweep(circuit, [
+    [(theta, half_pi), (offset, -half_pi)],
+    [(theta, half_pi), (offset, half_pi)],
+  ])
+  guard results is [Ok(ground), Ok(excited)] else {
+    fail("expected two successful trials")
+  }
+  assert_true(ground.state.statevector().amplitude(1).abs_squared() < 1.0e-12)
+  assert_true(
+    (excited.state.statevector().amplitude(1).abs_squared() - 1.0).abs() <
+    1.0e-12,
+  )
+}

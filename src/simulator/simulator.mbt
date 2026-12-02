@@ -104,3 +104,34 @@ pub fn[S : SimulationState, Q : @circuit.Qid] Simulator::simulate_batch(
     }
   })
 }
+
+///|
+/// Simulate once per binding, returning trials and errors in sweep order.
+pub fn[S : SimulationState, Q : @circuit.Qid] Simulator::simulate_sweep(
+  self : Simulator[S],
+  circuit : @circuit.Circuit[Q],
+  sweep : &@circuit.Sweepable,
+  initial_state? : S,
+) -> Array[Result[TrialResult[S], Error]] {
+  execute_sweep(circuit, sweep, bound => self.simulate(bound, initial_state?))
+}
+
+///|
+fn[Q, R] execute_sweep(
+  circuit : @circuit.Circuit[Q],
+  sweep : &@circuit.Sweepable,
+  execute : (@circuit.Circuit[Q]) -> R raise,
+) -> Array[Result[R, Error]] {
+  sweep
+  .bindings()
+  .map(bindings => {
+    let bound = circuit.copy()
+    try {
+      bound.bind(bindings)
+      Ok(execute(bound))
+    } catch {
+      error => Err(error)
+    }
+  })
+  .collect()
+}
