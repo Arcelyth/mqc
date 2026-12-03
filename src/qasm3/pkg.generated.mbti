@@ -1,0 +1,124 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "Arcelyth/mqc/qasm3"
+
+// Values
+
+// Errors
+pub(all) suberror LexError {
+  Invalid(Int32, String)
+}
+
+// Types and methods
+#derive(Eq)
+pub(all) struct Token {
+  kind : TokenKind
+  start : Int32
+  end : Int32
+}
+
+#derive(Eq)
+pub(all) enum TokenKind {
+  OPENQASM
+  INCLUDE
+  DEFCALGRAMMAR
+  DEF
+  CAL
+  DEFCAL
+  GATE
+  EXTERN
+  BOX
+  LET
+  BREAK
+  CONTINUE
+  IF
+  ELSE
+  END
+  RETURN
+  FOR
+  WHILE
+  IN
+  PRAGMA
+  INPUT
+  OUTPUT
+  CONST
+  READONLY
+  MUTABLE
+  QREG
+  QUBIT
+  CREG
+  BOOL
+  BIT
+  INT
+  UINT
+  FLOAT
+  ANGLE
+  COMPLEX
+  ARRAY
+  VOID
+  DURATION
+  STRETCH
+  GPHASE
+  INV
+  POW
+  CTRL
+  NEGCTRL
+  DURATIONOF
+  DELAY
+  RESET
+  MEASURE
+  BARRIER
+  IMAG
+  LBRACKET
+  RBRACKET
+  LBRACE
+  RBRACE
+  LPAREN
+  RPAREN
+  COLON
+  SEMICOLON
+  DOT
+  COMMA
+  EQUALS
+  ARROW
+  PLUS
+  DOUBLE_PLUS
+  MINUS
+  ASTERISK
+  DOUBLE_ASTERISK
+  SLASH
+  PERCENT
+  PIPE
+  DOUBLE_PIPE
+  AMPERSAND
+  DOUBLE_AMPERSAND
+  CARET
+  AT
+  TILDE
+  EXCLAMATION_POINT
+  EqualityOperator
+  CompoundAssignmentOperator
+  ComparisonOperator
+  BitshiftOperator
+  DIM
+  AnnotationKeyword
+  BooleanLiteral
+  ImaginaryLiteral
+  BinaryIntegerLiteral
+  OctalIntegerLiteral
+  DecimalIntegerLiteral
+  HexIntegerLiteral
+  Identifier
+  HardwareQubit
+  FloatLiteral
+  TimingLiteral
+  BitstringLiteral
+  StringLiteral
+  VersionSpecifier
+  RemainingLineContent
+  CalibrationBlock
+  Eof
+}
+
+// Type aliases
+
+// Traits
