@@ -37,6 +37,9 @@ pub(all) enum TokenKind {
   RETURN
   FOR
   WHILE
+  SWITCH
+  CASE
+  DEFAULT
   IN
   PRAGMA
   INPUT

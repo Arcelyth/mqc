@@ -16,7 +16,7 @@ fn check_tokens(s : String, expected : Array[TokenKind]) -> Unit raise {
 
 ///|
 test "version and keyword boundaries" {
-  check_tokens("OPENQASM 3.0; qubit[2] q; qubit2 true false im im1", [
+  check_tokens("OPENQASM 3.1; qubit[2] q; qubit2 true false im im1", [
     OPENQASM,
     VersionSpecifier,
     SEMICOLON,
@@ -61,10 +61,8 @@ test "numbers" {
     TimingLiteral,
     ImaginaryLiteral,
     ImaginaryLiteral,
-    DecimalIntegerLiteral,
-    Identifier,
-    DecimalIntegerLiteral,
-    IMAG,
+    TimingLiteral,
+    ImaginaryLiteral,
   ])
 }
 
@@ -92,12 +90,21 @@ test "overlapping symbols" {
 
 ///|
 test "strings and bitstrings" {
-  check_tokens("\"10_01\" '01' \"abc\" \"10_\"", [
-    BitstringLiteral,
-    StringLiteral,
-    StringLiteral,
-    StringLiteral,
-  ])
+  check_tokens(
+    "\"10_01\" include '01'; defcalgrammar \"abc\"; include \"10_\";",
+    [
+      BitstringLiteral,
+      INCLUDE,
+      StringLiteral,
+      SEMICOLON,
+      DEFCALGRAMMAR,
+      StringLiteral,
+      SEMICOLON,
+      INCLUDE,
+      StringLiteral,
+      SEMICOLON,
+    ],
+  )
 }
 
 ///|
@@ -194,11 +201,11 @@ test "invalid inputs" {
 
 ///|
 test "read a token using its span" {
-  let source = "OPENQASM 3.0; qubit[2] q;"
+  let source = "OPENQASM 3.1; qubit[2] q;"
   let tokens = lex(source)
   let t = tokens[1]
   assert_true(t.kind == VersionSpecifier)
-  assert_true(source[t.start:t.end] is "3.0")
+  assert_true(source[t.start:t.end] is "3.1")
 }
 
 ///|

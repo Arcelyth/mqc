@@ -5,6 +5,8 @@ priv enum Mode {
   Normal
   /// The version number following `OPENQASM`.
   Version
+  /// The quoted string following `include` or `defcalgrammar`.
+  Quoted
   /// The rest of a pragma or annotation line.
   Line
   /// Whitespace and comments before the opening brace of a `cal`.
@@ -76,9 +78,9 @@ const FLOATING = re"([0-9](_?[0-9])*[eE][+\-]?[0-9](_?[0-9])*|([0-9](_?[0-9])*\.
 fn number(s : StringView, header : Bool) -> (TokenKind, StringView) {
   if !header {
     lexmatch s with longest {
-      (re"^" + (DEC | FLOATING) + re" *im", after=r) =>
+      (re"^" + (DEC | FLOATING) + re"[ \t]*im", after=r) =>
         return (ImaginaryLiteral, r)
-      (re"^" + (DEC | FLOATING) + re"(dt|ns|us|µs|ms|s)", after=r) =>
+      (re"^" + (DEC | FLOATING) + re"[ \t]*(dt|ns|us|µs|ms|s)", after=r) =>
         return (TimingLiteral, r)
       _ => ()
     }
@@ -101,7 +103,8 @@ fn regular(
 ) -> (TokenKind, StringView) raise LexError {
   let n = name_len(s)
   if n > 0 {
-    return (keyword(s[:n], header), s[n:])
+    let k = keyword(s[:n], header)
+    return (k, s[n:])
   }
   if !header && s.has_prefix("@") {
     let len = name_len(s[1:])
@@ -112,18 +115,6 @@ fn regular(
   lexmatch s with longest {
     (re"^\$[0-9]+", after=r) => (HardwareQubit, r)
     (re"^\u{22}[01](_?[01])*\u{22}", after=r) => (BitstringLiteral, r)
-    (re"^\u{22}[^\u{22}\r\t\n]+\u{22}", after=r) => {
-      if header {
-        raise Invalid(pos, "string in defcal header")
-      }
-      (StringLiteral, r)
-    }
-    (re"^'[^'\r\t\n]+'", after=r) => {
-      if header {
-        raise Invalid(pos, "string in defcal header")
-      }
-      (StringLiteral, r)
-    }
     (re"^[0-9.]", after=_) => {
       let result = number(s, header)
       if header && result.0 == DOT {
@@ -193,6 +184,21 @@ pub fn lex(source : String) -> Array[Token] raise LexError {
         _ => raise Invalid(pos, "expected version")
       }
     }
+    if mode == Quoted {
+      let rest = lexmatch s with longest {
+        (re"^\u{22}[^\u{22}\r\t\n]+\u{22}", after=r) => r
+        (re"^'[^'\r\t\n]+'", after=r) => r
+        _ => raise Invalid(pos, "expected quoted string")
+      }
+      out.push({
+        kind: StringLiteral,
+        start: pos,
+        end: source.length() - rest.length(),
+      })
+      s = rest
+      mode = Normal
+      continue
+    }
     lexmatch s {
       (re"^//[^\r\n]*", after=r) => {
         s = r
@@ -220,6 +226,7 @@ pub fn lex(source : String) -> Array[Token] raise LexError {
     out.push({ kind, start: pos, end: source.length() - rest.length(), })
     s = rest
     mode = match kind {
+      INCLUDE | DEFCALGRAMMAR => Quoted
       OPENQASM => Version
       PRAGMA | AnnotationKeyword => Line
       CAL => Cal
@@ -229,6 +236,7 @@ pub fn lex(source : String) -> Array[Token] raise LexError {
   }
   let n = source.length()
   match mode {
+    Quoted => raise Invalid(n, "missing quoted string")
     Version => raise Invalid(n, "missing version")
     Cal | Defcal => raise Invalid(n, "missing calibration body")
     Body => raise Invalid(n - 1, "unterminated calibration block")

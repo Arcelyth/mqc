@@ -37,6 +37,12 @@ pub(all) enum TokenKind {
   FOR
   /// `while`
   WHILE
+  /// `switch`
+  SWITCH
+  /// `case`
+  CASE
+  /// `default`
+  DEFAULT
   /// `in`
   IN
   /// `pragma`, `#pragma`
@@ -212,7 +218,6 @@ pub(all) struct Token {
 
 ///|
 /// `header` means whether it’s scanning a defcal header.
-#warnings("-unused_value")
 fn keyword(s : StringView, header : Bool) -> TokenKind {
   match s {
     "qreg" => QREG
@@ -253,6 +258,9 @@ fn keyword(s : StringView, header : Bool) -> TokenKind {
           "return" => RETURN
           "for" => FOR
           "while" => WHILE
+          "switch" => SWITCH
+          "case" => CASE
+          "default" => DEFAULT
           "in" => IN
           "pragma" => PRAGMA
           "input" => INPUT
@@ -279,7 +287,6 @@ fn keyword(s : StringView, header : Bool) -> TokenKind {
 
 ///|
 /// Consume a symbol allowed before the opening brace of a `defcal`.
-#warnings("-unused_value")
 fn header_symbol(
   s : StringView,
   pos : Int32,
@@ -302,7 +309,6 @@ fn header_symbol(
 }
 
 ///|
-#warnings("-unused_value")
 fn symbol(
   s : StringView,
   pos : Int32,
