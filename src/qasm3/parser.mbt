@@ -297,15 +297,81 @@ fn Parser::control(p : Parser) -> Stmt raise ParseError {
 }
 
 ///|
+/// Parses a modified gate call or a call to the global-phase gate.
+///
+/// ```qasm
+/// inv @ rx(pi / 2) q[0];
+/// ctrl @ x q[0], q[1];
+/// gphase(pi / 4);
+/// ```
 fn Parser::modified_gate(p : Parser) -> Stmt raise ParseError {
-  // TODO
-  panic()
+  let modifiers = []
+  while modifier(p.peek()) {
+    let a = p.i
+    let k = p.peek()
+    p.i += 1
+    let v : GateModifier = match k {
+      INV => Inverse
+      POW => {
+        p.need(LPAREN)
+        let arg = p.expr(1)
+        p.need(RPAREN)
+        Power(arg)
+      }
+      _ => {
+        let count = if p.eat(LPAREN) {
+          let arg = p.expr(1)
+          p.need(RPAREN)
+          Some(arg)
+        } else {
+          None
+        }
+        if k == CTRL {
+          Control(count)
+        } else {
+          NegativeControl(count)
+        }
+      }
+    }
+    p.need(AT)
+    modifiers.push(p.mark(a, v))
+  }
+  let phase = p.peek() == GPHASE
+  let name = if phase { p.take() } else { p.name() }
+  let arguments = if p.peek() == LPAREN { Some(p.arguments()) } else { None }
+  let duration = p.width()
+  let operands = if phase && p.peek() == SEMICOLON { [] } else { p.operands() }
+  GateCall({ name, arguments, duration, operands, modifiers, })
 }
 
 ///|
+/// Parses one quantum operand.
+///
+/// ```qasm
+/// q
+/// q[0]
+/// q[1:3]
+/// $0
+/// ```
 fn Parser::operand(p : Parser) -> Spanned[Operand] raise ParseError {
-  // TODO
-  panic()
+  let a = p.i
+  let v : Operand = if p.peek() == HardwareQubit {
+    Hardware(p.take().value)
+  } else {
+    Register(p.indexed().value)
+  }
+  p.mark(a, v)
+}
+
+///|
+/// Parses a comma-separated list of quantum operands.
+/// For `cx q[0], q[1];`, the operands are `q[0]` and `q[1]`.
+fn Parser::operands(p : Parser) -> Array[Spanned[Operand]] raise ParseError {
+  let xs = [p.operand()]
+  while p.eat(COMMA) && (p.peek() == Identifier || p.peek() == HardwareQubit) {
+    xs.push(p.operand())
+  }
+  xs
 }
 
 ///|
@@ -316,8 +382,13 @@ fn Parser::value(p : Parser) -> Spanned[Value] raise ParseError {
 
 ///|
 fn Parser::indexed(p : Parser) -> Spanned[LValue] raise ParseError {
-  // TODO
-  panic()
+  let a = p.i
+  let name = p.name()
+  let indices = []
+  while p.peek() == LBRACKET {
+    indices.push(p.indices())
+  }
+  p.mark(a, LValue::{ name, indices, })
 }
 
 ///|
@@ -379,12 +450,6 @@ fn Parser::scope(p : Parser) -> Spanned[Array[Spanned[Stmt]]] raise ParseError {
   }
   p.i += 1
   p.mark(a, xs)
-}
-
-///|
-fn Parser::operands(p : Parser) -> Array[Spanned[Operand]] raise ParseError {
-  // TODO
-  panic()
 }
 
 ///|
@@ -881,6 +946,7 @@ fn Parser::cal_parameter(p : Parser) -> Spanned[CalParameter] raise ParseError {
 }
 
 ///|
+#inline
 fn precedence(k : TokenKind) -> Int32 {
   match k {
     DOUBLE_PIPE => 1
@@ -896,4 +962,10 @@ fn precedence(k : TokenKind) -> Int32 {
     DOUBLE_ASTERISK => 12
     _ => 0
   }
+}
+
+///|
+#inline
+fn modifier(k : TokenKind) -> Bool {
+  k == INV || k == CTRL || k == NEGCTRL || k == POW
 }
