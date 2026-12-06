@@ -3,3 +3,8 @@ pub(all) suberror LexError {
   /// A zero-based UTF-16 source offset and a diagnostic message.
   Invalid(Int32, String)
 }
+
+///|
+pub(all) suberror ParseError {
+  Syntax(Diagnostic)
+}
