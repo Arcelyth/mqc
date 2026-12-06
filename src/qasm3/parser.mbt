@@ -234,9 +234,66 @@ fn Parser::plain(p : Parser) -> Stmt raise ParseError {
 }
 
 ///|
+/// Parses a conditional, loop, or switch. An if or loop body may be a single
+/// statement or a scope.
+///
+/// ```qasm
+/// if (flag) x q[0];
+/// while (flag) { reset q[0]; }
+/// for int i in [0:1] h q[i];
+/// switch (mode) { case 1 { x q[0]; } default { reset q[0]; } }
+/// ```
 fn Parser::control(p : Parser) -> Stmt raise ParseError {
-  // TODO
-  panic()
+  let k = p.peek()
+  p.i += 1
+  if k == FOR {
+    let ty = p.scalar_type()
+    let name = p.name()
+    p.need(IN)
+    let a = p.i
+    let iter : Iteration = if p.peek() == LBRACE {
+      Set(p.set_items())
+    } else if p.eat(LBRACKET) {
+      let b = p.i
+      let start = if p.peek() == COLON { None } else { Some(p.expr(1)) }
+      let bounds = p.range_after(b, start)
+      p.need(RBRACKET)
+      Range(bounds)
+    } else {
+      Expression(p.expr(1))
+    }
+    let domain = p.mark(a, iter)
+    return For(ty, name, domain, p.statement())
+  }
+  p.need(LPAREN)
+  let cond = p.expr(1)
+  p.need(RPAREN)
+
+  if k == SWITCH {
+    p.need(LBRACE)
+    let arms = []
+    while p.peek() != RBRACE {
+      let b = p.i
+      let arm : SwitchArm = if p.eat(CASE) {
+        let values = p.expressions(LBRACE)
+        Case(values, p.scope())
+      } else if p.eat(DEFAULT) {
+        Default(p.scope())
+      } else {
+        raise p.err("expected 'case', 'default' or '}'")
+      }
+      arms.push(p.mark(b, arm))
+    }
+    p.i += 1
+    return Switch(cond, arms)
+  }
+  // Parsing the body first lets an unbraced else bind to the innermost if.
+  let body = p.statement()
+  if k == WHILE {
+    return While(cond, body)
+  }
+  let other = if p.eat(ELSE) { Some(p.statement()) } else { None }
+  If(cond, body, other)
 }
 
 ///|
@@ -277,14 +334,19 @@ fn Parser::indexed(p : Parser) -> Spanned[LValue] raise ParseError {
 
 ///|
 fn Parser::designator(p : Parser) -> Spanned[Expr] raise ParseError {
-  // TODO
-  panic()
+  p.need(LBRACKET)
+  let e = p.expr(1)
+  p.need(RBRACKET)
+  e
 }
 
 ///|
 fn Parser::width(p : Parser) -> Spanned[Expr]? raise ParseError {
-  // TODO
-  panic()
+  if p.peek() == LBRACKET {
+    Some(p.designator())
+  } else {
+    None
+  }
 }
 
 ///|
@@ -325,4 +387,80 @@ fn Parser::operands(p : Parser) -> Array[Spanned[Operand]] raise ParseError {
 fn Parser::expr(p : Parser, min_bp : Int32) -> Spanned[Expr] raise ParseError {
   // TODO
   panic()
+}
+
+///|
+fn Parser::scalar_type(p : Parser) -> Spanned[Type] raise ParseError {
+  p.enter()
+  let a = p.i
+  let k = p.peek()
+  if !scalar(k) {
+    raise p.err("expected scalar type")
+  }
+  p.i += 1
+  let ty : Type = match k {
+    BIT => Bit(p.width())
+    INT => Int(p.width())
+    UINT => UInt(p.width())
+    ANGLE => Angle(p.width())
+    FLOAT => Float(p.width())
+    BOOL => Bool
+    DURATION => Duration
+    STRETCH => Stretch
+    _ =>
+      if p.eat(LBRACKET) {
+        let inner = p.scalar_type()
+        p.need(RBRACKET)
+        Complex(Some(inner))
+      } else {
+        Complex(None)
+      }
+  }
+  p.depth -= 1
+  p.mark(a, ty)
+}
+
+///|
+fn Parser::set_items(p : Parser) -> Array[Spanned[Expr]] raise ParseError {
+  p.need(LBRACE)
+  let xs = p.expressions(RBRACE)
+  p.need(RBRACE)
+  xs
+}
+
+///|
+/// Parses a comma-separated expression list. 
+/// The caller consumes `stop`, and a trailing comma is allowed immediately before it.
+fn Parser::expressions(
+  p : Parser,
+  stop : TokenKind,
+) -> Array[Spanned[Expr]] raise ParseError {
+  let xs = [p.expr(1)]
+  while p.eat(COMMA) && p.peek() != stop {
+    xs.push(p.expr(1))
+  }
+  xs
+}
+
+///|
+/// Finishes a range after reading its optional start.
+///
+/// In `0:8`, the second expression is the stop. 
+/// In `0:2:8`, it is the step.
+fn Parser::range_after(
+  p : Parser,
+  a : Int32,
+  start : Spanned[Expr]?,
+) -> Spanned[Slice] raise ParseError {
+  p.need(COLON)
+  let middle = match p.peek() {
+    COLON | COMMA | RBRACKET => None
+    _ => Some(p.expr(1))
+  }
+  let (step, stop) = if p.eat(COLON) {
+    (middle, Some(p.expr(1)))
+  } else {
+    (None, middle)
+  }
+  p.mark(a, Slice::{ start, step, stop, })
 }
