@@ -297,19 +297,7 @@ fn Parser::control(p : Parser) -> Stmt raise ParseError {
 }
 
 ///|
-fn Parser::definition(p : Parser) -> Stmt raise ParseError {
-  // TODO
-  panic()
-}
-
-///|
 fn Parser::modified_gate(p : Parser) -> Stmt raise ParseError {
-  // TODO
-  panic()
-}
-
-///|
-fn Parser::cal_body(p : Parser) -> Spanned[StringView] raise ParseError {
   // TODO
   panic()
 }
@@ -371,9 +359,26 @@ fn Parser::declaration(p : Parser) -> Stmt raise ParseError {
 }
 
 ///|
+/// Parses a brace-delimited scope.
+///
+/// ```qasm
+/// {
+///   h q[0];
+///   c[0] = measure q[0];
+/// }
+/// ```
 fn Parser::scope(p : Parser) -> Spanned[Array[Spanned[Stmt]]] raise ParseError {
-  // TODO
-  panic()
+  let a = p.i
+  p.need(LBRACE)
+  let xs = []
+  while p.peek() != RBRACE {
+    if p.peek() == Eof {
+      raise p.err("expected '}' to close scope")
+    }
+    xs.push(p.statement())
+  }
+  p.i += 1
+  p.mark(a, xs)
 }
 
 ///|
@@ -480,10 +485,100 @@ fn Parser::scalar_type(p : Parser) -> Spanned[Type] raise ParseError {
 }
 
 ///|
+fn Parser::value_type(p : Parser) -> Spanned[Type] raise ParseError {
+  if p.peek() == ARRAY {
+    p.array_type(None)
+  } else {
+    p.scalar_type()
+  }
+}
+
+///|
+/// An array reference can specify a rank with `#dim` or list its dimensions.
+fn Parser::array_type(
+  p : Parser,
+  access : Access?,
+) -> Spanned[Type] raise ParseError {
+  let a = p.i
+  if access is Some(_) {
+    p.i += 1
+  }
+  p.need(ARRAY)
+  p.need(LBRACKET)
+  let elem = p.scalar_type()
+  p.need(COMMA)
+  let ty : Type = match access {
+    None => ArrayType(elem, p.expressions(RBRACKET))
+    Some(mode) => {
+      let dims : Dimensions = if p.eat(DIM) {
+        p.need(EQUALS)
+        Rank(p.expr(1))
+      } else {
+        Sizes(p.expressions(RBRACKET))
+      }
+      ArrayReference(mode, elem, dims)
+    }
+  }
+  p.need(RBRACKET)
+  p.mark(a, ty)
+}
+
+///|
+fn Parser::formal_type(
+  p : Parser,
+  external : Bool,
+) -> Spanned[Type] raise ParseError {
+  match p.peek() {
+    MUTABLE => p.array_type(Some(Mutable))
+    READONLY => p.array_type(Some(ReadOnly))
+    QUBIT if !external => p.qubit_type()
+    CREG if external => {
+      let a = p.i
+      p.i += 1
+      let ty = Type::CReg(p.width())
+      p.mark(a, ty)
+    }
+    _ => p.scalar_type()
+  }
+}
+
+///|
+fn Parser::qubit_type(p : Parser) -> Spanned[Type] raise ParseError {
+  let a = p.i
+  p.i += 1
+  let ty = Type::Qubit(p.width())
+  p.mark(a, ty)
+}
+
+///|
 fn Parser::set_items(p : Parser) -> Array[Spanned[Expr]] raise ParseError {
   p.need(LBRACE)
   let xs = p.expressions(RBRACE)
   p.need(RBRACE)
+  xs
+}
+
+///|
+/// Parses the operand names in a gate or calibration definition.
+///
+/// For `gate pair a, b { ... }`, it reads `a` and `b`. A `defcal` can also use `$0`.
+fn Parser::names(
+  p : Parser,
+  hardware : Bool,
+) -> Array[Spanned[StringView]] raise ParseError {
+  let xs = []
+  while true {
+    xs.push(
+      if hardware && p.peek() == HardwareQubit {
+        p.take()
+      } else {
+        p.name()
+      },
+    )
+    if !p.eat(COMMA) || (p.peek() != Identifier && p.peek() != HardwareQubit) {
+      break
+    }
+  }
   xs
 }
 
@@ -533,45 +628,6 @@ fn Parser::arguments(
   let xs = if p.peek() == RPAREN { [] } else { p.expressions(RPAREN) }
   p.need(RPAREN)
   p.mark(a, xs)
-}
-
-///|
-fn Parser::value_type(p : Parser) -> Spanned[Type] raise ParseError {
-  if p.peek() == ARRAY {
-    p.array_type(None)
-  } else {
-    p.scalar_type()
-  }
-}
-
-///|
-/// An array reference can specify a rank with `#dim` or list its dimensions.
-fn Parser::array_type(
-  p : Parser,
-  access : Access?,
-) -> Spanned[Type] raise ParseError {
-  let a = p.i
-  if access is Some(_) {
-    p.i += 1
-  }
-  p.need(ARRAY)
-  p.need(LBRACKET)
-  let elem = p.scalar_type()
-  p.need(COMMA)
-  let ty : Type = match access {
-    None => ArrayType(elem, p.expressions(RBRACKET))
-    Some(mode) => {
-      let dims : Dimensions = if p.eat(DIM) {
-        p.need(EQUALS)
-        Rank(p.expr(1))
-      } else {
-        Sizes(p.expressions(RBRACKET))
-      }
-      ArrayReference(mode, elem, dims)
-    }
-  }
-  p.need(RBRACKET)
-  p.mark(a, ty)
 }
 
 ///|
@@ -666,6 +722,162 @@ fn Parser::binary_op(p : Parser) -> Spanned[BinaryOp] raise ParseError {
     _ => raise p.err("expected binary operator")
   }
   { span: t.span, value, }
+}
+
+///|
+/// Parses the raw body of a calibration block.
+///
+/// For `cal { play(frame, wave); }`, it returns the text between the braces.
+fn Parser::cal_body(p : Parser) -> Spanned[StringView] raise ParseError {
+  p.need(LBRACE)
+  let body = if p.peek() == CalibrationBlock {
+    p.take()
+  } else {
+    p.mark(p.i, p.source[p.ts[p.i].start:p.ts[p.i].start])
+  }
+  p.need(RBRACE)
+  body
+}
+
+///|
+/// Parses the formal parameters of a definition.
+///
+/// For `gate my_gate(theta, phi) a, b { ... }`, the parameters are `theta` and `phi`.
+fn[T] Parser::formals(
+  p : Parser,
+  read : (Parser) -> T raise ParseError,
+) -> Array[T] raise ParseError {
+  p.need(LPAREN)
+  let xs = []
+  if p.peek() != RPAREN {
+    xs.push(read(p))
+    while p.eat(COMMA) && p.peek() != RPAREN {
+      xs.push(read(p))
+    }
+  }
+  p.need(RPAREN)
+  xs
+}
+
+///|
+fn Parser::return_type(p : Parser) -> Spanned[Type]? raise ParseError {
+  if p.eat(ARROW) {
+    Some(p.scalar_type())
+  } else {
+    None
+  }
+}
+
+///|
+/// Parses gate, subroutine, extern, and calibration definitions.
+///
+/// ```qasm
+/// gate pair(theta) a, b {
+///   rx(theta) a;
+///   cx a, b;
+/// }
+/// def read(qubit q) -> bit { return measure q; }
+/// extern sample(float) -> float;
+/// defcal x $0 {}
+/// ```
+fn Parser::definition(p : Parser) -> Stmt raise ParseError {
+  let k = p.peek()
+  p.i += 1
+  let name = if k == DEFCAL &&
+    (p.peek() == MEASURE || p.peek() == DELAY || p.peek() == RESET) {
+    p.take()
+  } else {
+    p.name()
+  }
+  match k {
+    EXTERN => {
+      let args = p.formals(q => q.formal_type(true))
+      let result = p.return_type()
+      p.need(SEMICOLON)
+      Extern(name, args, result)
+    }
+    DEFCAL => {
+      let parameters = if p.peek() == LPAREN {
+        p.formals(Parser::cal_parameter)
+      } else {
+        []
+      }
+      let operands = p.names(true)
+      let result = p.return_type()
+      let body = p.cal_body()
+      Defcal({ target: name, parameters, operands, result, body, })
+    }
+    GATE => {
+      let parameters = if p.peek() == LPAREN {
+        p.formals(Parser::name)
+      } else {
+        []
+      }
+      let qubits = p.names(false)
+      let body = p.scope()
+      GateDef({ name, parameters, qubits, body, })
+    }
+    _ => {
+      let parameters = p.formals(Parser::parameter)
+      let result = p.return_type()
+      let body = p.scope()
+      Def({ name, parameters, result, body, })
+    }
+  }
+}
+
+///|
+/// Reads old-style register syntax such as `qreg q[3];` and `creg c[2];`. 
+/// The name comes before the optional size. 
+/// In the newer syntax, `qubit[3] q;`, the size comes first.
+fn Parser::legacy(p : Parser) -> Parameter raise ParseError {
+  let a = p.i
+  let k = p.peek()
+  p.i += 1
+  let name = p.name()
+  let size = p.width()
+  let ty : Type = if k == CREG { CReg(size) } else { QReg(size) }
+  { name, ty: p.mark(a, ty), }
+}
+
+///|
+/// Parses a typed formal parameter such as `qubit q` or `float[64] x`.
+fn Parser::parameter(p : Parser) -> Spanned[Parameter] raise ParseError {
+  let a = p.i
+  let formal : Parameter = if p.peek() == CREG || p.peek() == QREG {
+    p.legacy()
+  } else {
+    let ty = p.formal_type(false)
+    let name = p.name()
+    { ty, name, }
+  }
+  p.mark(a, formal)
+}
+
+///|
+/// Parses one argument in a defcal header.
+fn Parser::cal_parameter(p : Parser) -> Spanned[CalParameter] raise ParseError {
+  let a = p.i
+  let k = p.peek()
+  let v : CalParameter = if scalar(k) {
+    let ty = p.scalar_type()
+    // After a type, parentheses start a cast and a name starts a formal parameter.
+    if p.peek() == LPAREN {
+      let c = p.cast(ty)
+      Fixed(p.tail(p.mark(a, c), 1))
+    } else {
+      Formal({ ty, name: p.name(), })
+    }
+  } else if k == QREG ||
+    k == CREG ||
+    k == QUBIT ||
+    k == READONLY ||
+    k == MUTABLE {
+    Formal(p.parameter().value)
+  } else {
+    Fixed(p.expr(1))
+  }
+  p.mark(a, v)
 }
 
 ///|
