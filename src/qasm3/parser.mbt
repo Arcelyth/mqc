@@ -383,10 +383,69 @@ fn Parser::operands(p : Parser) -> Array[Spanned[Operand]] raise ParseError {
 }
 
 ///|
+/// Parses an expression up to the next infix operator weaker than `min_bp`.
 /// `min_bp` means the minimum binding power for a Pratt parser.
+///
+/// An outer call uses `1` to accept every operator. When parsing the right
+/// operand of `+` in `a + b * c`, the higher cutoff keeps `b * c` together.
 fn Parser::expr(p : Parser, min_bp : Int32) -> Spanned[Expr] raise ParseError {
-  // TODO
-  panic()
+  p.enter()
+  let a = p.i
+  let k = p.peek()
+  let v : Expr = match k {
+    TILDE | EXCLAMATION_POINT | MINUS => {
+      p.i += 1
+      let kind : UnaryOp = match k {
+        TILDE => BitNot
+        MINUS => Neg
+        _ => LogicalNot
+      }
+      let op = p.mark(a, kind)
+      // Power binds tighter than unary minus, so -x ** 2 means -(x ** 2).
+      Unary(op, p.expr(11))
+    }
+    LPAREN => {
+      p.i += 1
+      let e = p.expr(1)
+      p.need(RPAREN)
+      Group(e)
+    }
+    Identifier => {
+      let name = p.take()
+      if p.peek() == LPAREN {
+        Call(name, p.arguments())
+      } else {
+        Identifier(name.value)
+      }
+    }
+    DURATIONOF => {
+      p.i += 1
+      p.need(LPAREN)
+      let body = p.scope()
+      p.need(RPAREN)
+      DurationOf(body)
+    }
+    BinaryIntegerLiteral
+    | OctalIntegerLiteral
+    | DecimalIntegerLiteral
+    | HexIntegerLiteral => Literal(Integer(p.take().value))
+    FloatLiteral => Literal(Float(p.take().value))
+    ImaginaryLiteral => Literal(Imaginary(p.take().value))
+    BooleanLiteral => Literal(Boolean(p.take().value is "true"))
+    BitstringLiteral => Literal(Bits(p.take().value))
+    TimingLiteral => Literal(Timing(p.take().value))
+    HardwareQubit => HardwareQubit(p.take().value)
+    _ =>
+      if scalar(k) || k == ARRAY {
+        let ty = p.value_type()
+        p.cast(ty)
+      } else {
+        raise p.err("expected expression")
+      }
+  }
+  let result = p.tail(p.mark(a, v), min_bp)
+  p.depth -= 1
+  result
 }
 
 ///|
@@ -463,4 +522,166 @@ fn Parser::range_after(
     (None, middle)
   }
   p.mark(a, Slice::{ start, step, stop, })
+}
+
+///|
+fn Parser::arguments(
+  p : Parser,
+) -> Spanned[Array[Spanned[Expr]]] raise ParseError {
+  let a = p.i
+  p.need(LPAREN)
+  let xs = if p.peek() == RPAREN { [] } else { p.expressions(RPAREN) }
+  p.need(RPAREN)
+  p.mark(a, xs)
+}
+
+///|
+fn Parser::value_type(p : Parser) -> Spanned[Type] raise ParseError {
+  if p.peek() == ARRAY {
+    p.array_type(None)
+  } else {
+    p.scalar_type()
+  }
+}
+
+///|
+/// An array reference can specify a rank with `#dim` or list its dimensions.
+fn Parser::array_type(
+  p : Parser,
+  access : Access?,
+) -> Spanned[Type] raise ParseError {
+  let a = p.i
+  if access is Some(_) {
+    p.i += 1
+  }
+  p.need(ARRAY)
+  p.need(LBRACKET)
+  let elem = p.scalar_type()
+  p.need(COMMA)
+  let ty : Type = match access {
+    None => ArrayType(elem, p.expressions(RBRACKET))
+    Some(mode) => {
+      let dims : Dimensions = if p.eat(DIM) {
+        p.need(EQUALS)
+        Rank(p.expr(1))
+      } else {
+        Sizes(p.expressions(RBRACKET))
+      }
+      ArrayReference(mode, elem, dims)
+    }
+  }
+  p.need(RBRACKET)
+  p.mark(a, ty)
+}
+
+///|
+fn Parser::cast(p : Parser, ty : Spanned[Type]) -> Expr raise ParseError {
+  p.need(LPAREN)
+  let e = p.expr(1)
+  p.need(RPAREN)
+  Cast(ty, e)
+}
+
+///|
+/// Extends an expression with indexing and infix operators.
+fn Parser::tail(
+  p : Parser,
+  left : Spanned[Expr],
+  min_bp : Int32,
+) -> Spanned[Expr] raise ParseError {
+  let mut lhs = left
+  while true {
+    if p.peek() == LBRACKET {
+      let idx = p.indices()
+      lhs = p.mark(left.span.first, Expr::Index(lhs, idx))
+      continue
+    }
+    let k = p.peek()
+    let bp = precedence(k)
+    if bp < min_bp {
+      break
+    }
+    let op = p.binary_op()
+    // Let another power of the same precedence attach to the right operand.
+    let rhs = p.expr(if k == DOUBLE_ASTERISK { bp } else { bp + 1 })
+    lhs = p.mark(left.span.first, Expr::Binary(op, lhs, rhs))
+  }
+  lhs
+}
+
+///|
+fn Parser::indices(p : Parser) -> Spanned[IndexList] raise ParseError {
+  let a = p.i
+  p.need(LBRACKET)
+  let v : IndexList = if p.peek() == LBRACE {
+    Set(p.set_items())
+  } else {
+    let xs = [p.index_item()]
+    while p.eat(COMMA) && p.peek() != RBRACKET {
+      xs.push(p.index_item())
+    }
+    Items(xs)
+  }
+  p.need(RBRACKET)
+  p.mark(a, v)
+}
+
+///|
+fn Parser::index_item(p : Parser) -> IndexItem raise ParseError {
+  let a = p.i
+  if p.peek() == COLON {
+    return Range(p.range_after(a, None))
+  }
+  let e = p.expr(1)
+  if p.peek() == COLON {
+    Range(p.range_after(a, Some(e)))
+  } else {
+    Single(e)
+  }
+}
+
+///|
+fn Parser::binary_op(p : Parser) -> Spanned[BinaryOp] raise ParseError {
+  let t = p.take()
+  let value : BinaryOp = match t.value {
+    "+" => Add
+    "-" => Sub
+    "*" => Mul
+    "/" => Div
+    "%" => Mod
+    "**" => Pow
+    "==" => Equal
+    "!=" => NotEqual
+    "<" => Less
+    ">" => Greater
+    "<=" => LessEqual
+    ">=" => GreaterEqual
+    "&" => BitAnd
+    "|" => BitOr
+    "^" => BitXor
+    "&&" => LogicalAnd
+    "||" => LogicalOr
+    "<<" => ShiftLeft
+    ">>" => ShiftRight
+    _ => raise p.err("expected binary operator")
+  }
+  { span: t.span, value, }
+}
+
+///|
+fn precedence(k : TokenKind) -> Int32 {
+  match k {
+    DOUBLE_PIPE => 1
+    DOUBLE_AMPERSAND => 2
+    PIPE => 3
+    CARET => 4
+    AMPERSAND => 5
+    EqualityOperator => 6
+    ComparisonOperator => 7
+    BitshiftOperator => 8
+    PLUS | MINUS => 9
+    ASTERISK | SLASH | PERCENT => 10
+    DOUBLE_ASTERISK => 12
+    _ => 0
+  }
 }
