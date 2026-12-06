@@ -375,9 +375,17 @@ fn Parser::operands(p : Parser) -> Array[Spanned[Operand]] raise ParseError {
 }
 
 ///|
+/// Parses an expression or measurement used as a value.
+///
+/// For `c = measure q;`, the value is `measure q`.
 fn Parser::value(p : Parser) -> Spanned[Value] raise ParseError {
-  // TODO
-  panic()
+  let a = p.i
+  let v : Value = if p.eat(MEASURE) {
+    Measure(p.operand())
+  } else {
+    Expression(p.expr(1))
+  }
+  p.mark(a, v)
 }
 
 ///|
@@ -409,9 +417,84 @@ fn Parser::width(p : Parser) -> Spanned[Expr]? raise ParseError {
 }
 
 ///|
+/// Converts the expression on the left of an assignment into an LValue.
+fn Parser::target(
+  p : Parser,
+  lhs : Spanned[Expr],
+) -> Spanned[LValue] raise ParseError {
+  let mut x = lhs
+  let indices = []
+  // Peel off the outermost index first, then restore source order.
+  while x.value is Index(base, idx) {
+    indices.push(idx)
+    x = base
+  }
+  guard x.value is Identifier(id) else {
+    raise p.err("assignment requires an indexed or bare identifier")
+  }
+  let name : Spanned[StringView] = { value: id, span: x.span, }
+  { span: lhs.span, value: { name, indices: indices.rev(), }, }
+}
+
+///|
+fn Parser::assignment_op(p : Parser) -> Spanned[AssignOp] raise ParseError {
+  let t = p.take()
+  let value : AssignOp = match t.value {
+    "=" => Assign
+    "+=" => Add
+    "-=" => Sub
+    "*=" => Mul
+    "/=" => Div
+    "%=" => Mod
+    "**=" => Pow
+    "&=" => BitAnd
+    "|=" => BitOr
+    "^=" => BitXor
+    "~=" => BitNot
+    "<<=" => ShiftLeft
+    ">>=" => ShiftRight
+    _ => raise p.err("expected assignment operator")
+  }
+  { value, span: t.span, }
+}
+
+///|
+/// Parses an expression statement, assignment, or gate call.
+///
+/// ```qasm
+/// f(x)[d];
+/// a[0] = 1;
+/// f(x)[d] q;
+/// ```
+///
+/// The qubit operand in the last line makes `[d]` a gate duration.
 fn Parser::expr_statement(p : Parser) -> Stmt raise ParseError {
-  // TODO
-  panic()
+  let lhs = p.expr(1)
+  if p.peek() == EQUALS || p.peek() == CompoundAssignmentOperator {
+    let target = p.target(lhs)
+    let op = p.assignment_op()
+    return Assignment(target, op, p.value())
+  }
+  if p.peek() != Identifier && p.peek() != HardwareQubit {
+    return Expression(lhs)
+  }
+
+  let (head, duration) = match lhs.value {
+    Index(base, idx) => {
+      guard idx.value is Items([Single(e)]) &&
+        e.span.limit + 1 == idx.span.limit else {
+        raise p.err("gate duration requires a single expression")
+      }
+      (base, Some(e))
+    }
+    _ => (lhs, None)
+  }
+  let (name, arguments) = match head.value {
+    Identifier(id) => (Spanned::{ value: id, span: head.span, }, None)
+    Call(n, args) => (n, Some(args))
+    _ => raise p.err("expected ';' after expression")
+  }
+  GateCall({ name, arguments, duration, operands: p.operands(), modifiers: [], })
 }
 
 ///|
@@ -424,9 +507,82 @@ fn scalar(k : TokenKind) -> Bool {
 }
 
 ///|
+/// Parses the part after `=` in a declaration.
+fn Parser::initializer(
+  p : Parser,
+  nested : Bool,
+) -> Spanned[Initializer] raise ParseError {
+  let a = p.i
+  if !p.eat(LBRACE) {
+    // Measurements can initialize a declaration. Array elements use expressions.
+    let v = if nested {
+      let e = p.expr(1)
+      p.mark(a, Value::Expression(e))
+    } else {
+      p.value()
+    }
+    return p.mark(a, Initializer::Value(v))
+  }
+  p.enter()
+  let items = [p.initializer(true)]
+  while p.eat(COMMA) && p.peek() != RBRACE {
+    items.push(p.initializer(true))
+  }
+  p.need(RBRACE)
+  p.depth -= 1
+  p.mark(a, Initializer::ArrayLiteral(items))
+}
+
+///|
+/// Parses qubit, classical, constant, and input or output declarations.
+///
+/// ```qasm
+/// qubit[2] q;
+/// bit[2] c;
+/// const float theta = pi / 2;
+/// input angle[32] phase;
+/// ```
+///
+/// A type followed by parentheses starts a cast such as `int[32](x)`.
 fn Parser::declaration(p : Parser) -> Stmt raise ParseError {
-  // TODO
-  panic()
+  let k = p.peek()
+  match k {
+    QREG | CREG => {
+      let v = p.legacy()
+      LegacyDecl(v.ty, v.name)
+    }
+    QUBIT => {
+      let ty = p.qubit_type()
+      QuantumDecl(ty, p.name())
+    }
+    INPUT | OUTPUT => {
+      p.i += 1
+      let ty = p.value_type()
+      let name = p.name()
+      if k == INPUT {
+        Input(ty, name)
+      } else {
+        Output(ty, name)
+      }
+    }
+    CONST => {
+      p.i += 1
+      let ty = p.scalar_type()
+      let name = p.name()
+      p.need(EQUALS)
+      Constant(ty, name, p.initializer(false))
+    }
+    _ => {
+      let ty = p.value_type()
+      if p.peek() == LPAREN {
+        let cast = p.cast(ty)
+        return Expression(p.tail(p.mark(ty.span.first, cast), 1))
+      }
+      let name = p.name()
+      let init = if p.eat(EQUALS) { Some(p.initializer(false)) } else { None }
+      ClassicalDecl(ty, name, init)
+    }
+  }
 }
 
 ///|
