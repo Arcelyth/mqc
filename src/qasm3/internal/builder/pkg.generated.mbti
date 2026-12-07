@@ -1,0 +1,144 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "Arcelyth/mqc/qasm3/internal/builder"
+
+import {
+  "Arcelyth/mqc/circuit",
+  "Arcelyth/mqc/gate",
+  "Arcelyth/mqc/qinfo",
+}
+
+// Values
+pub let builtin_gates : Array[(String, CircuitGate)]
+
+pub fn clbit_id(Int32) -> @circuit.ClbitId
+
+pub fn distinct(Array[Int32], SourceRange) -> Unit raise BuildError
+
+pub fn float_literal(StringView, SourceRange) -> NumberValue raise BuildError
+
+pub fn integer_literal(StringView, SourceRange) -> NumberValue raise BuildError
+
+pub fn math_constant(StringView) -> Double?
+
+pub fn math_function(StringView) -> ((Double) -> Double)?
+
+pub fn qubit_id(Int32) -> @circuit.QubitId
+
+pub let reset_qubit : @qinfo.Channel
+
+pub let standard_gates : Array[(String, CircuitGate)]
+
+// Errors
+pub(all) suberror BuildError {
+  Invalid(SourceRange, String)
+}
+
+// Types and methods
+pub(all) enum ArithmeticOp {
+  Add
+  Sub
+  Mul
+  Div
+  Mod
+  Pow
+}
+
+pub(all) struct BitTest {
+  bits : Selection
+  expected : Int32?
+}
+pub impl @circuit.Condition for BitTest
+
+pub(all) struct BodyCall {
+  call : ResolvedCall
+  operands : Array[Int32]
+}
+
+type Budget
+pub fn Budget::new(Int32) -> Self
+pub fn Budget::reserve(Self, Int32, SourceRange) -> Unit raise BuildError
+
+pub(all) struct CircuitGate {
+  params : Int32
+  qubits : Int32
+  body : CircuitGateBody
+}
+
+pub(all) enum CircuitGateBody {
+  Native((Array[Double]) -> Primitive raise)
+  Defined(Array[BodyCall])
+}
+
+pub(all) enum GateFormal {
+  Qubit(Int32)
+  Angle(Int32)
+}
+
+pub(all) struct GateStep {
+  op : Primitive
+  operands : Array[Int32]
+}
+
+pub(all) struct Modifiers {
+  inverse : Bool
+  controls : Array[UInt32]
+  repetitions : Int32
+}
+
+pub(all) struct NumberValue {
+  value : Double
+  integer : Bool
+}
+
+pub(all) enum NumericExpr {
+  Fixed(NumberValue)
+  Parameter(Int32, SourceRange)
+  Function(SourceRange, (Double) -> Double, NumericExpr)
+  Negative(SourceRange, NumericExpr)
+  Arithmetic(SourceRange, ArithmeticOp, NumericExpr, NumericExpr)
+}
+pub fn NumericExpr::eval(Self, Array[Double]) -> NumberValue raise BuildError
+
+pub(all) enum Primitive {
+  Unitary(@gate.Gate)
+  Phase(Double)
+}
+
+pub(all) struct Register {
+  kind : WireKind
+  name : String
+  base : Int32
+  size : Int32
+  scalar : Bool
+}
+
+pub(all) struct ResolvedCall {
+  gate : CircuitGate
+  arguments : Array[NumericExpr]
+  modifiers : Modifiers
+  span : SourceRange
+}
+pub fn ResolvedCall::expand(Self, Int32, Budget) -> Array[GateStep] raise BuildError
+
+pub(all) struct Selection {
+  register : Register
+  index : Int32?
+}
+pub fn Selection::key(Self, Int32) -> String
+pub fn Selection::width(Self) -> Int32
+pub fn Selection::wire(Self, Int32) -> Int32
+
+pub(all) struct SourceRange {
+  start : Int32
+  end : Int32
+}
+
+#derive(Eq)
+pub(all) enum WireKind {
+  Quantum
+  Classical
+}
+
+// Type aliases
+
+// Traits

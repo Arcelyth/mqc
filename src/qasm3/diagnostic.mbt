@@ -9,6 +9,16 @@ pub(all) struct Diagnostic {
 
 ///|
 fn diagnostic(s : String, a : Int32, b : Int32, message : String) -> ParseError {
+  Syntax(Diagnostic::from_source(s, a, b, message))
+}
+
+///|
+fn Diagnostic::from_source(
+  s : String,
+  a : Int32,
+  b : Int32,
+  message : String,
+) -> Diagnostic {
   let mut line = 1
   let mut col = 1
   for i = 0; i < a; i = i + 1 {
@@ -21,5 +31,5 @@ fn diagnostic(s : String, a : Int32, b : Int32, message : String) -> ParseError 
       col += 1
     }
   }
-  Syntax({ start: a, end: b, line, column: col, message, })
+  { start: a, end: b, line, column: col, message, }
 }

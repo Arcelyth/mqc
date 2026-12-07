@@ -8,3 +8,8 @@ pub(all) suberror LexError {
 pub(all) suberror ParseError {
   Syntax(Diagnostic)
 }
+
+///|
+pub(all) suberror CircuitImportError {
+  InvalidProgram(Diagnostic)
+}
