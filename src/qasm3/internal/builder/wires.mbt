@@ -60,3 +60,21 @@ pub fn clbit_id(index : Int32) -> @circuit.Clbit {
 
 ///|
 pub let reset_qubit : @qinfo.Channel = try! @qinfo.Channel::reset(2U)
+
+///|
+pub fn broadcast_width(
+  operands : Array[Selection],
+  span : SourceRange,
+) -> Int32 raise BuildError {
+  let mut width = None
+  for operand in operands {
+    if operand.index is None {
+      let n = operand.width()
+      guard width.unwrap_or(n) == n else {
+        raise Invalid(span, "register operands must have equal widths")
+      }
+      width = Some(n)
+    }
+  }
+  width.unwrap_or(1)
+}

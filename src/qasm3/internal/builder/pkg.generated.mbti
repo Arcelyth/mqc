@@ -8,6 +8,8 @@ import {
 }
 
 // Values
+pub fn broadcast_width(Array[Selection], SourceRange) -> Int32 raise BuildError
+
 pub let builtin_gates : Array[(String, CircuitGate)]
 
 pub fn clbit_id(Int32) -> @circuit.ClbitId

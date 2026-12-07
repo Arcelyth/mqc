@@ -9,6 +9,18 @@ pub(all) struct Span {
 }
 
 ///|
+#inline
+fn Span::source_range(self : Span) -> @builder.SourceRange {
+  { start: self.start, end: self.end, }
+}
+
+///|
+#inline
+fn Span::build_error(self : Span, message : String) -> BuildError {
+  Invalid(self.source_range(), message)
+}
+
+///|
 pub(all) struct Spanned[T] {
   value : T
   span : Span
@@ -26,6 +38,24 @@ pub(all) struct Program {
 ///|
 pub fn Program::text(self : Program, span : Span) -> StringView {
   self.source[span.start:span.end]
+}
+
+///|
+/// Convert a parsed program to a circuit.
+pub fn Program::to_circuit(
+  self : Program,
+  max_wires~ : Int32 = 100_000,
+  max_instructions~ : Int32 = 100_000,
+) -> @circuit.Circuit[@circuit.Qubit] raise CircuitImportError {
+  Builder::build(self, max_wires~, max_instructions~) catch {
+    @builder.BuildError::Invalid(range, message) => {
+      let start = range.start.max(0).min(self.source.length())
+      let end = range.end.max(start).min(self.source.length())
+      raise InvalidProgram(
+        Diagnostic::from_source(self.source, start, end, message),
+      )
+    }
+  }
 }
 
 ///|
