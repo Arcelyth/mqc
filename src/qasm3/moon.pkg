@@ -3,3 +3,7 @@ import {
   "Arcelyth/mqc/qasm3/internal/builder",
   "moonbitlang/core/debug",
 }
+
+import {
+  "Arcelyth/mqc/simulator",
+} for "test"
