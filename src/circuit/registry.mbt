@@ -144,3 +144,17 @@ fn[I : Qid] Registry::with_targets(
     { items, indices, }
   }
 }
+
+///|
+pub fn[I : Id] Registry::check_registers(
+  self : Registry[I],
+  registers : RegisterData[I],
+) -> Unit raise CircuitError {
+  for (name, wires) in registers.iter() {
+    for wire in wires {
+      guard self.get(wire) is Some(_) else {
+        raise InvalidState("unregistered wire in register '\{name}'")
+      }
+    }
+  }
+}

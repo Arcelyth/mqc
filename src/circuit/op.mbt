@@ -1,6 +1,8 @@
 ///|
 /// The operation stored in an instruction. The instruction carries its operands.
 pub(all) enum Operation[Q] {
+  /// Preserve the order of operations on the listed wires across this point.
+  Barrier
   Gate(@gate.Gate)
   Channel(@qinfo.Channel)
   Measure(Measurement)
@@ -11,6 +13,7 @@ pub(all) enum Operation[Q] {
 ///|
 pub fn[Q] Operation::name(self : Operation[Q]) -> String {
   match self {
+    Barrier => "barrier"
     Gate(gate) => gate.name()
     Channel(channel) => channel.name()
     Measure(_) => "Measure"
@@ -35,6 +38,7 @@ fn[Q, R] Operation::map_wires(
   map : (Q) -> R,
 ) -> Operation[R] {
   match self {
+    Barrier => Barrier
     Gate(gate) => Gate(gate)
     Channel(channel) => Channel(channel)
     Measure(measurement) => Measure(measurement)
@@ -53,7 +57,7 @@ fn[Q] Operation::assign_parameters(
     GlobalPhase(phase) =>
       GlobalPhase(GlobalPhase::new(phase.angle.assign(bindings)))
     ControlFlow(flow) => ControlFlow(flow.assign_parameters(bindings))
-    Channel(_) | Measure(_) => self
+    Barrier | Channel(_) | Measure(_) => self
   }
 }
 
@@ -69,7 +73,7 @@ fn[Q] Operation::parameters(self : Operation[Q]) -> Array[String] {
       names.sort_by(String::lexical_compare)
       names
     }
-    Channel(_) | Measure(_) => []
+    Barrier | Channel(_) | Measure(_) => []
   }
 }
 
@@ -108,7 +112,7 @@ fn[Q] Operation::collect_symbols(
 fn[Q] Operation::parameter_symbols(self : Operation[Q]) -> Array[Parameter] {
   match self {
     Gate(gate) => gate.parameters()
-    Channel(_) | Measure(_) => []
+    Barrier | Channel(_) | Measure(_) => []
     GlobalPhase(phase) => phase.angle.parameters()
     ControlFlow(Guarded(_, inner)) => inner.parameter_symbols()
     ControlFlow(_) => {

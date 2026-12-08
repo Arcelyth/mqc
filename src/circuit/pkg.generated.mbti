@@ -5,6 +5,7 @@ import {
   "Arcelyth/mqc/circuit/parameter",
   "Arcelyth/mqc/gate",
   "Arcelyth/mqc/qinfo",
+  "moonbitlang/core/bigint",
   "moonbitlang/core/debug",
 }
 
@@ -43,6 +44,7 @@ pub fn[Q] Circuit::clbit_index(Self[Q], ClbitId) -> Int32?
 pub fn[Q] Circuit::clbits(Self[Q]) -> Array[ClbitId]
 pub fn[Q : Qid] Circuit::concat(Self[Q], Self[Q]) -> Self[Q] raise CircuitError
 pub fn[Q] Circuit::copy(Self[Q]) -> Self[Q]
+pub fn[Q] Circuit::cregs(Self[Q]) -> RegisterData[ClbitId]
 pub fn[Q : Qid] Circuit::dim(Self[Q]) -> Array[UInt32]
 pub fn[Q : Qid] Circuit::extend_ops(Self[Q], Array[Instruction[Q]]) -> Unit raise CircuitError
 pub fn[Q : Qid] Circuit::for_loop(Self[Q], Int32, Self[Q]) -> Unit raise CircuitError
@@ -54,11 +56,12 @@ pub fn[Q : Qid] Circuit::index_of(Self[Q], Q) -> Int32?
 pub fn[Q : Qid] Circuit::indexed_instructions(Self[Q]) -> Array[Instruction[Int32]]
 pub fn[Q] Circuit::instructions(Self[Q]) -> Iter[Instruction[Q]]
 pub fn[Q] Circuit::length(Self[Q]) -> Int32
-pub fn[Q : Qid] Circuit::new(Array[Q], clbits? : Array[ClbitId]) -> Self[Q] raise CircuitError
+pub fn[Q : Qid] Circuit::new(Array[Q], clbits? : Array[ClbitId], qregs? : RegisterData[Q], cregs? : RegisterData[ClbitId]) -> Self[Q] raise CircuitError
 pub fn[Q] Circuit::operations(Self[Q]) -> Iter[Instruction[Q]]
 pub fn[Q : Qid + Show] Circuit::output(Self[Q], &Logger) -> Unit
 pub fn[Q] Circuit::parameters(Self[Q]) -> Array[@parameter.Parameter]
 pub fn[Q] Circuit::qids(Self[Q]) -> Array[Q]
+pub fn[Q] Circuit::qregs(Self[Q]) -> RegisterData[Q]
 pub fn[Q : Qid, R : Qid] Circuit::remap(Self[Q], (Q) -> R) -> Self[R] raise CircuitError
 pub fn[Q] Circuit::set_global_phase(Self[Q], @parameter.ParamExpr) -> Unit raise @parameter.ParameterError
 pub fn[Q : Qid + Show] Circuit::to_string(Self[Q]) -> String
@@ -124,6 +127,7 @@ pub fn MeasurementCondition::name(Self) -> String
 pub impl Condition for MeasurementCondition
 
 pub(all) enum Operation[Q] {
+  Barrier
   Gate(@gate.Gate)
   Channel(@qinfo.Channel)
   Measure(Measurement)
@@ -173,11 +177,25 @@ pub impl Id for QuditId
 pub impl Qid for QuditId
 pub impl Show for QuditId
 
+#derive(Eq)
+type RegisterData[I]
+pub fn[I] RegisterData::add(Self[I], String, ReadOnlyArray[I]) -> Self[I]
+pub fn[I] RegisterData::iter(Self[I]) -> Iter[(String, ReadOnlyArray[I])]
+pub fn[I : Eq + Hash] RegisterData::merge(Self[I], Self[I]) -> Self[I]
+pub fn[I] RegisterData::new() -> Self[I]
+
+pub(all) struct RegisterEquality {
+  name : String
+  bits : ReadOnlyArray[ClbitId]
+  value : @bigint.BigInt
+}
+
 pub struct Registry[I] {
   // private fields
 }
 pub fn[I : Id] Registry::add(Self[I], I) -> Self[I] raise CircuitError
 pub fn[I] Registry::at(Self[I], Int32) -> I?
+pub fn[I : Id] Registry::check_registers(Self[I], RegisterData[I]) -> Unit raise CircuitError
 pub fn[I : Qid] Registry::dim_at(Self[I], Int32) -> UInt32
 pub fn[I : Qid] Registry::dims(Self[I]) -> Array[UInt32]
 pub fn[I : Id] Registry::get(Self[I], I) -> Int32?
@@ -208,6 +226,7 @@ pub using @parameter {trait Sweepable}
 pub(open) trait Condition {
   fn evaluate(Self, &MeasurementRecord) -> Bool raise CircuitError
   fn name(Self) -> String = _
+  fn register_equality(Self) -> RegisterEquality? = _
 }
 
 pub(open) trait Id : Eq + Hash {

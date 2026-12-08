@@ -1,6 +1,8 @@
 ///|
 /// A quantum circuit and its ordered instruction sequence.
 struct Circuit[Q] {
+  mut qregs : RegisterData[Q]
+  mut cregs : RegisterData[ClbitId]
   /// Logical wire identifiers in basis order.
   mut qubits : Registry[Q]
   /// Classical identifiers in registration order.
@@ -17,10 +19,18 @@ struct Circuit[Q] {
 pub fn[Q : Qid] Circuit::new(
   qids : Array[Q],
   clbits~ : Array[Clbit] = [],
+  qregs~ : RegisterData[Q] = RegisterData::new(),
+  cregs~ : RegisterData[ClbitId] = RegisterData::new(),
 ) -> Circuit[Q] raise CircuitError {
+  let qubits = Registry::new(qids)
+  let classical = Registry::new(clbits)
+  qubits.check_registers(qregs)
+  classical.check_registers(cregs)
   {
-    qubits: Registry::new(qids),
-    clbits: Registry::new(clbits),
+    qregs,
+    cregs,
+    qubits,
+    clbits: classical,
     ops: [],
     param: @parameter.ParameterTable::empty(),
     global_phase: ParamExpr::constant(0.0),
@@ -85,6 +95,18 @@ pub fn[Q] Circuit::qids(self : Circuit[Q]) -> Array[Q] {
 ///|
 pub fn[Q] Circuit::clbits(self : Circuit[Q]) -> Array[Clbit] {
   self.clbits.items.copy()
+}
+
+///|
+/// Quantum registers in declaration order, including idle registers.
+pub fn[Q] Circuit::qregs(self : Circuit[Q]) -> RegisterData[Q] {
+  self.qregs
+}
+
+///|
+/// Classical registers in declaration order, including idle registers.
+pub fn[Q] Circuit::cregs(self : Circuit[Q]) -> RegisterData[ClbitId] {
+  self.cregs
 }
 
 ///|
@@ -155,6 +177,15 @@ pub fn[Q : Qid] Circuit::indexed_instructions(
 }
 
 ///|
+fn[Q : Qid] Circuit::include_registers(
+  self : Circuit[Q],
+  other : Circuit[Q],
+) -> Unit {
+  self.qregs = self.qregs.merge(other.qregs)
+  self.cregs = self.cregs.merge(other.cregs)
+}
+
+///|
 /// Return a new circuit executing self followed by other.
 /// Append new quantum and classical wires in order. Add the global phases.
 pub fn[Q : Qid] Circuit::concat(
@@ -178,6 +209,8 @@ pub fn[Q : Qid] Circuit::concat(
   {
     qubits,
     clbits: self.clbits.union(other.clbits),
+    qregs: self.qregs.merge(other.qregs),
+    cregs: self.cregs.merge(other.cregs),
     ops: self.ops + other.ops,
     param,
     global_phase,
@@ -202,6 +235,8 @@ pub fn[Q : Qid, R : Qid] Circuit::remap(
   }
   {
     qubits: Registry::new(wires),
+    qregs: self.qregs.map_wires(q => wires[registry.index(q)]),
+    cregs: self.cregs,
     clbits: self.clbits,
     ops: ops
     .map(instruction => instruction.map_wires(q => wires[registry.index(q)]))
@@ -217,6 +252,8 @@ pub fn[Q : Qid] Circuit::adjoint(
   self : Circuit[Q],
 ) -> Circuit[Q] raise CircuitError {
   let result = adjoint_body(self.qubits.items, self.ops)
+  result.qregs = self.qregs
+  result.cregs = self.cregs
   result.clbits = self.clbits
   result.set_global_phase(-self.global_phase) catch {
     error => raise CircuitError::Parameter(error)
@@ -247,6 +284,8 @@ pub fn[Q : Qid] Circuit::with_noise(
   model : &NoiseModel,
 ) -> Circuit[Q] raise CircuitError {
   let result = self.noisy_body(self.instructions(), self.qubits.items, model)
+  result.qregs = self.qregs
+  result.cregs = self.cregs
   result.clbits = self.clbits
   result.set_global_phase(self.global_phase) catch {
     error => raise CircuitError::Parameter(error)
@@ -351,6 +390,7 @@ fn[Q : Qid] adjoint_body(
         } else {
           result.ops.push(instruction)
         }
+      Barrier => result.append(instruction)
       Gate(gate) =>
         result.append({ ..instruction, operation: Gate(gate.inverse()), })
       GlobalPhase(phase) => {
@@ -457,6 +497,8 @@ pub fn[Q : Qid] Circuit::if_else(
     width: on_true.record_width().max(on_false.record_width()),
   }
   self.append_block(qubits, clbits, IfElse(branch))
+  self.include_registers(on_true)
+  self.include_registers(on_false)
 }
 
 ///|
@@ -496,6 +538,7 @@ pub fn[Q : Qid] Circuit::for_loop(
     body.clbits,
     ForLoop({ count, body: ops, names, width, }),
   )
+  self.include_registers(body)
 }
 
 ///|
@@ -523,6 +566,7 @@ pub fn[Q : Qid] Circuit::while_loop(
     body.clbits,
     WhileLoop({ condition, max_iterations, body: ops, names, width, }),
   )
+  self.include_registers(body)
 }
 
 ///|

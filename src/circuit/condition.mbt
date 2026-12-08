@@ -5,11 +5,19 @@
 pub(open) trait Condition {
   fn evaluate(Self, &MeasurementRecord) -> Bool raise CircuitError
   fn name(Self) -> String = _
+  /// Describe this predicate when it compares the current value of a whole
+  /// register. Missing bits must read as zero. Other predicates return None.
+  fn register_equality(Self) -> RegisterEquality? = _
 }
 
 ///|
 impl Condition with fn name(_) {
   "condition"
+}
+
+///|
+impl Condition with fn register_equality(_) {
+  None
 }
 
 ///|
@@ -54,6 +62,16 @@ impl Condition for ChainedCondition with fn evaluate(self, record) {
     enabled = enabled && passes
   }
   enabled
+}
+
+///|
+/// A comparison against all bits of a classical register. Index zero is the
+/// least significant bit. Each bit reads its latest measurement under the
+/// indexed register name, such as `flag[0]`.
+pub(all) struct RegisterEquality {
+  name : String
+  bits : ReadOnlyArray[ClbitId]
+  value : @bigint.BigInt
 }
 
 ///|

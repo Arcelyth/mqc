@@ -16,15 +16,21 @@ pub fn[Q : Qid] Instruction::new(
   clbits~ : Array[ClbitId] = [],
 ) -> Instruction[Q] raise CircuitError {
   let shape = match operation {
-    Gate(gate) => gate.shape()
-    Channel(channel) => channel.shape()
-    Measure(measurement) => measurement.shape
-    GlobalPhase(_) => try! @maths.Shape::new([])
+    Barrier => {
+      guard !qubits.is_empty() && clbits.is_empty() else {
+        raise InvalidState("barrier needs quantum operands")
+      }
+      None
+    }
+    Gate(gate) => Some(gate.shape())
+    Channel(channel) => Some(channel.shape())
+    Measure(measurement) => Some(measurement.shape)
+    GlobalPhase(_) => Some(try! @maths.Shape::new([]))
     ControlFlow(_) =>
       raise InvalidState("add control flow with a circuit block method")
   }
-  if shape.length() != qubits.length() {
-    raise TargetCount(shape.length(), qubits.length())
+  if shape is Some(s) && s.length() != qubits.length() {
+    raise TargetCount(s.length(), qubits.length())
   }
   let seen = Map([])
   for i, q in qubits {
@@ -33,8 +39,8 @@ pub fn[Q : Qid] Instruction::new(
     }
     seen[q] = ()
     let dimension = q.dim()
-    if dimension != shape[i] {
-      raise DimensionMismatch(i, shape[i], dimension)
+    if shape is Some(s) && dimension != s[i] {
+      raise DimensionMismatch(i, s[i], dimension)
     }
     if dimension < 2U {
       raise InvalidDimension(dimension)
@@ -176,7 +182,11 @@ pub fn[Q] Instruction::record_width(self : Instruction[Q]) -> Int32 {
     ControlFlow(ForLoop(block)) => block.width
     ControlFlow(IfElse(branch)) => branch.width
     Measure(_) => self.qubits.length()
-    Gate(_) | Channel(_) | GlobalPhase(_) | ControlFlow(Guarded(_, _)) => 0
+    Barrier
+    | Gate(_)
+    | Channel(_)
+    | GlobalPhase(_)
+    | ControlFlow(Guarded(_, _)) => 0
   }
 }
 
