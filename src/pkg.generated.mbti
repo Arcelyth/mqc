@@ -126,6 +126,10 @@ pub using @circuit {type QuditId as Qudit}
 
 pub using @circuit {type QuditId}
 
+pub using @circuit {type RegisterData}
+
+pub using @circuit {type RegisterEquality}
+
 pub using @result {type ResultData}
 
 pub using @result {type ResultError}

@@ -3,6 +3,8 @@ pub using @circuit {
   type CircuitError,
   trait Qid,
   trait Condition,
+  type RegisterEquality,
+  type RegisterData,
   trait NoiseModel,
   trait MeasurementRecord,
   type MeasurementCondition,

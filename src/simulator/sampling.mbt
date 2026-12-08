@@ -62,6 +62,7 @@ fn sampling_plan(
           targets.push(wire)
         }
       }
+      Barrier => ()
       Gate(_) | GlobalPhase(_) if !measuring => ()
       Channel(_) if !measuring && !sample_channels => ()
       _ => {

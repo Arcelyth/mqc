@@ -46,6 +46,9 @@ fn SimulationStateBase::resolve(
   self : SimulationStateBase,
   operation : @circuit.Operation[Int32],
 ) -> @circuit.Operation[Int32]? raise @circuit.CircuitError {
+  if operation is Barrier {
+    return None
+  }
   guard operation is ControlFlow(Guarded(condition, child)) else {
     return Some(operation)
   }

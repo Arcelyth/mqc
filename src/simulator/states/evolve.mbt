@@ -18,6 +18,9 @@ pub fn evolve_indexed(
   let mut measuring = false
   for instruction in @circuit.expand_counted_loops(instructions.iter()) {
     let operation = instruction.operation()
+    if operation is Barrier {
+      continue
+    }
     if operation is ControlFlow(_) {
       raise InvalidCondition("evolve cannot evaluate measurement conditions")
     }
