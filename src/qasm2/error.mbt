@@ -7,7 +7,7 @@ pub(all) suberror Qasm2Error {
 
 ///|
 #derive(Debug)
-pub(all) suberror SerializeError {
+pub(all) suberror ExportError {
   UnsupportedCircuit(message~ : String)
   UnsupportedInstruction(index~ : Int32, message~ : String)
 }

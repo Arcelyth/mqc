@@ -20,6 +20,7 @@ test "Parser parses custom includes and consumes its source once" {
 
   let repeated = Ok(parser.parse()) catch { error => Err(error) }
   assert_true(
-    repeated is Err(@qasm2.Parse(message="parser has already been used", ..)),
+    repeated
+    is Err(@qasm2.Parse(message="expected 'OPENQASM', found end of input", ..)),
   )
 }

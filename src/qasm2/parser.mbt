@@ -16,7 +16,6 @@ struct Parser {
   max_wires : Int32
   /// Remaining expanded instructions.
   mut remaining : Int32
-  mut started : Bool
 }
 
 ///|
@@ -42,19 +41,14 @@ pub fn Parser::new(
     includes: [],
     max_wires,
     remaining: max_instructions,
-    started: false,
   }
 }
 
 ///|
-/// Consume this parser and build a circuit. Each parser accepts one parse call.
+/// Consume the source and build a circuit.
 pub fn Parser::parse(
   self : Parser,
 ) -> @circuit.Circuit[@circuit.Qubit] raise Qasm2Error {
-  guard !self.started else {
-    raise Parse(message="parser has already been used", line=1, column=1)
-  }
-  self.started = true
   let start = self.lexer.peek().span
   guard self.max_wires >= 0 && self.remaining >= 0 else {
     raise start.error("parser limits must be nonnegative")
@@ -75,8 +69,27 @@ pub fn Parser::parse(
   self.program()
   let qubits = Array::makei(self.num_qubits, qubit)
   let clbits = Array::makei(self.num_clbits, clbit)
+  let mut qregs = @circuit.RegisterData::new()
+  let mut cregs = @circuit.RegisterData::new()
+  for _, symbol in self.symbols {
+    if symbol is WireRegister(r) {
+      let end = r.start + r.size
+      match r.kind {
+        Quantum =>
+          qregs = qregs.add(
+            r.name,
+            ReadOnlyArray::from_array(qubits[r.start:end]),
+          )
+        Classical =>
+          cregs = cregs.add(
+            r.name,
+            ReadOnlyArray::from_array(clbits[r.start:end]),
+          )
+      }
+    }
+  }
   try {
-    let circuit = @circuit.Circuit::new(qubits, clbits~)
+    let circuit = @circuit.Circuit::new(qubits, clbits~, qregs~, cregs~)
     circuit.extend_ops(self.instructions)
     circuit
   } catch {
@@ -177,8 +190,21 @@ fn Parser::program(self : Parser) -> Unit raise Qasm2Error {
       Gate => self.declare_gate(is_opaque=false)
       Opaque => self.declare_gate(is_opaque=true)
       Barrier => {
-        ignore(self.operands())
+        let wires = Map([])
+        for operand in self.operands() {
+          for i in 0..<operand.width() {
+            wires[qubit(operand.at(i))] = ()
+          }
+        }
         ignore(self.expect(Semicolon, "';'"))
+        if !wires.is_empty() {
+          self.emit(
+            self.instructions,
+            Barrier,
+            wires.keys().collect(),
+            token.span,
+          )
+        }
       }
       If => self.if_statement(token.span)
       _ => self.quantum_operation(token, self.instructions)
@@ -563,7 +589,11 @@ fn Parser::gate_body(
   while !self.eat(RightBrace) {
     let token = self.lexer.next()
     if token.kind == Barrier {
-      ignore(self.formal_operands(qubits))
+      let targets = Map([])
+      for i in self.formal_operands(qubits) {
+        targets[i] = ()
+      }
+      body.push(GateCall::Barrier(targets.keys().collect()))
       ignore(self.expect(Semicolon, "';'"))
       continue
     }
@@ -573,7 +603,7 @@ fn Parser::gate_body(
     ignore(self.expect(Semicolon, "';'"))
     validate_gate_arity(gate, operands.length(), token.span)
     validate_distinct(operands, token.span)
-    body.push({ gate, arguments, operands, })
+    body.push(Apply(gate, arguments, operands))
   }
   body
 }
@@ -629,18 +659,19 @@ fn Parser::expand_gate(
         self.reserve(span)
       }
       for call in body {
-        let values = call.arguments.map(expr => {
-          expr.evaluate(arguments, span, 0)
-        })
-        let targets = call.operands.map(index => qubits[index])
-        self.expand_gate(
-          instructions,
-          call.gate,
-          values,
-          targets,
-          span,
-          depth + 1,
-        )
+        match call {
+          Barrier(wires) =>
+            self.emit(instructions, Barrier, wires.map(i => qubits[i]), span)
+          Apply(child, params, wires) =>
+            self.expand_gate(
+              instructions,
+              child,
+              params.map(e => e.evaluate(arguments, span, 0)),
+              wires.map(i => qubits[i]),
+              span,
+              depth + 1,
+            )
+        }
       }
     }
     Undefined(name) =>

@@ -9,19 +9,19 @@ import {
 // Values
 pub fn loads(String, resolve_include? : (String) -> String?, max_wires? : Int32, max_instructions? : Int32) -> @circuit.Circuit[@circuit.QubitId] raise Qasm2Error
 
-pub fn[Q : @circuit.Qid] serialize(@circuit.Circuit[Q]) -> String raise SerializeError
+pub fn[Q : @circuit.Qid] serialize(@circuit.Circuit[Q]) -> String raise ExportError
 
 // Errors
+#derive(@debug.Debug)
+pub(all) suberror ExportError {
+  UnsupportedCircuit(message~ : String)
+  UnsupportedInstruction(index~ : Int32, message~ : String)
+}
+
 #derive(@debug.Debug)
 pub(all) suberror Qasm2Error {
   Lex(message~ : String, line~ : Int32, column~ : Int32)
   Parse(message~ : String, line~ : Int32, column~ : Int32)
-}
-
-#derive(@debug.Debug)
-pub(all) suberror SerializeError {
-  UnsupportedCircuit(message~ : String)
-  UnsupportedInstruction(index~ : Int32, message~ : String)
 }
 
 // Types and methods

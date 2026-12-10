@@ -1,0 +1,384 @@
+///|
+/// Export a MQC circuit as OpenQASM 2.0 program.
+pub fn[Q : @circuit.Qid] serialize(
+  circuit : @circuit.Circuit[Q],
+) -> String raise ExportError {
+  // Rejecting a global phase that OpenQASM 2 would omit.
+  guard circuit.global_phase().constant_value() == Some(0.0) else {
+    raise UnsupportedCircuit(
+      message="OpenQASM 2 cannot preserve a nonzero global phase",
+    )
+  }
+
+  guard circuit.parameters().is_empty() else {
+    raise UnsupportedCircuit(
+      message="cannot export a circuit with unbound parameters",
+    )
+  }
+  let qubits = circuit.qids()
+  for i, q in qubits {
+    guard q.dim() == 2U else {
+      raise UnsupportedCircuit(
+        message="OpenQASM 2 requires dimension 2 at quantum wire \{i}",
+      )
+    }
+  }
+
+  let used = Map::from_iter(qelib1.iter().map(g => (g.0, ())))
+  let registers = []
+  fn add_register(keyword : String, name : String, width : Int32) -> String {
+    let name = export_name(name, "reg_", candidate => used.contains(candidate))
+    used[name] = ()
+    registers.push("\{keyword} \{name}[\{width}];")
+    name
+  }
+  let qlabels = Map([])
+  let clabels = Map([])
+  let cregs = Map([])
+  for (name, bits) in circuit.qregs().iter() {
+    label_bits(qlabels, bits, add_register("qreg", name, bits.length()))
+  }
+  for (name, bits) in circuit.cregs().iter() {
+    let label = add_register("creg", name, bits.length())
+    cregs[(name, bits)] = label
+    label_bits(clabels, bits, label)
+  }
+  label_loose(qubits, qlabels, n => add_register("qreg", "qregless", n))
+  label_loose(circuit.clbits(), clabels, n => {
+    add_register("creg", "cregless", n)
+  })
+
+  let definitions = Map([])
+  let instructions = []
+  for index, instruction in circuit.instructions() {
+    let (prefix, inner, op) = conditional_instruction(instruction, cregs, index)
+    let line = qasm_line(
+      op,
+      inner.qubits().map(q => qlabels[q]),
+      inner.clbits().map(c => clabels[c]),
+      index,
+      conditional=!prefix.is_empty(),
+      g => gate_call(g, used, definitions, index),
+    )
+    if line is Some(text) {
+      instructions.push(prefix + text)
+    }
+  }
+  ["OPENQASM 2.0;", "include \"qelib1.inc\";"]
+  .iter()
+  .concat(definitions.values().map(entry => entry.1))
+  .concat(registers.iter())
+  .concat(instructions.iter())
+  .join("\n")
+}
+
+///|
+fn[I : Eq + Hash] label_bits(
+  labels : Map[I, String],
+  bits : ReadOnlyArray[I],
+  name : String,
+) -> Unit {
+  for i, bit in bits {
+    labels[bit] = bit_key(name, i)
+  }
+}
+
+///|
+fn[I : Eq + Hash] label_loose(
+  bits : Array[I],
+  labels : Map[I, String],
+  add_register : (Int32) -> String,
+) -> Unit {
+  let loose = ReadOnlyArray::from_iter(
+    bits.iter().filter(bit => !labels.contains(bit)),
+  )
+  if !loose.is_empty() {
+    label_bits(labels, loose, add_register(loose.length()))
+  }
+}
+
+///|
+fn export_name(
+  raw : String,
+  prefix : String,
+  taken : (String) -> Bool,
+) -> String {
+  let escaped = String::from_iter(
+    raw.iter().map(c => if is_word_char(c) { c } else { '_' }),
+  )
+  let valid = try Lexer::new(escaped).next().kind == Identifier catch {
+    _ => false
+  }
+  let base = if valid { escaped } else { prefix + escaped }
+  if !taken(base) {
+    return base
+  }
+  for i = 0; ; i = i + 1 {
+    let name = "\{base}\{i}"
+    if !taken(name) {
+      break name
+    }
+  }
+}
+
+///|
+fn[Q] conditional_instruction(
+  instruction : @circuit.Instruction[Q],
+  cregs : Map[(String, ReadOnlyArray[@circuit.ClbitId]), String],
+  index : Int32,
+) -> (String, @circuit.Instruction[Q], @circuit.Operation[Q]) raise ExportError {
+  let (condition, inner, op) = match instruction.operation() {
+    ControlFlow(IfElse(branch)) => {
+      guard branch.on_false().next() is None else {
+        raise UnsupportedInstruction(
+          index~,
+          message="OpenQASM 2 has no else branch",
+        )
+      }
+      let body = branch.on_true()
+      guard body.next() is Some(inner) && body.next() is None else {
+        raise UnsupportedInstruction(
+          index~,
+          message="OpenQASM 2 requires a single instruction in a conditional",
+        )
+      }
+      (branch.condition(), inner, inner.operation())
+    }
+    ControlFlow(Guarded(condition, op)) => (condition, instruction, op)
+    ControlFlow(_) =>
+      raise UnsupportedInstruction(
+        index~,
+        message="OpenQASM 2 cannot represent loops",
+      )
+    op => return ("", instruction, op)
+  }
+  guard !(op is (ControlFlow(_) | Barrier)) else {
+    raise UnsupportedInstruction(
+      index~,
+      message="a conditional cannot contain control flow or a barrier",
+    )
+  }
+  guard condition.register_equality() is Some(eq) &&
+    eq.value >= 0N &&
+    cregs.get((eq.name, eq.bits)) is Some(name) else {
+    raise UnsupportedInstruction(
+      index~,
+      message="condition must compare a declared classical register with a nonnegative integer",
+    )
+  }
+  ("if (" + name + " == " + eq.value.to_string() + ") ", inner, op)
+}
+
+///|
+fn[Q] qasm_line(
+  op : @circuit.Operation[Q],
+  wires : ReadOnlyArray[String],
+  bits : ReadOnlyArray[String],
+  index : Int32,
+  conditional~ : Bool,
+  gate_name : (@gate.Gate) -> String raise ExportError,
+) -> String? raise ExportError {
+  if op is Measure(_) {
+    guard bits.length() == wires.length() else {
+      raise UnsupportedInstruction(
+        index~,
+        message="measurement needs one classical destination per qubit",
+      )
+    }
+    guard !conditional || wires.length() == 1 else {
+      raise UnsupportedInstruction(
+        index~,
+        message="conditional measurement must write one bit",
+      )
+    }
+    return Some(
+      wires
+      .iter()
+      .mapi((i, wire) => "measure " + wire + " -> " + bits[i] + ";")
+      .join("\n"),
+    )
+  }
+  guard bits.is_empty() else {
+    raise UnsupportedInstruction(
+      index~,
+      message="only measurements can have classical operands",
+    )
+  }
+  let name = match op {
+    Barrier => if wires.is_empty() { return None } else { "barrier" }
+    Channel(channel) if is_reset(channel) => "reset"
+    Gate(gate) => gate_name(gate)
+    _ =>
+      raise UnsupportedInstruction(
+        index~,
+        message="cannot export '\{op.name()}' in OpenQASM 2",
+      )
+  }
+  Some(name + " " + wires.iter().join(",") + ";")
+}
+
+///|
+fn is_reset(channel : @qinfo.Channel) -> Bool {
+  guard channel.size() == 2 else { return false }
+  let operators = channel.kraus_operators()
+  for expected in reset_channel.kraus_operators() {
+    guard operators.next() is Some(actual) && actual.equal(expected) else {
+      return false
+    }
+  }
+  operators.next() is None
+}
+
+///|
+fn gate_call(
+  gate : @gate.Gate,
+  used : Map[String, Unit],
+  definitions : Map[String, (@gate.Gate, String)],
+  index : Int32,
+) -> String raise ExportError {
+  let (base, angles, definition) = match gate {
+    Standard(g) => standard_spelling(g, index)
+    _ => {
+      guard gate.arity() > 0 else {
+        raise UnsupportedInstruction(
+          index~,
+          message="OpenQASM 2 gates need at least one qubit",
+        )
+      }
+      let args = Int32::until(0, gate.arity()).map(i => "q\{i}").join(",")
+      (gate.name(), [], Some(" " + args + ";"))
+    }
+  }
+  let name = match definition {
+    None => base
+    Some(tail) => {
+      let name = export_name(base, "gate_", candidate => {
+        match definitions.get(candidate) {
+          Some((previous, _)) =>
+            !(physical_equal(previous, gate) ||
+            (
+              previous is Standard(a) &&
+              gate is Standard(b) &&
+              a.name() == b.name()
+            ))
+          None => used.contains(candidate)
+        }
+      })
+      if !definitions.contains(name) {
+        let keyword = if gate is Standard(_) { "gate" } else { "opaque" }
+        definitions[name] = (gate, keyword + " " + name + tail)
+        used[name] = ()
+      }
+      name
+    }
+  }
+  if angles.is_empty() {
+    return name
+  }
+  let values = angles.map(angle => {
+    guard angle.is_finite() else {
+      raise UnsupportedInstruction(index~, message="gate angle must be finite")
+    }
+    angle_literal(angle)
+  })
+  name + "(" + values.join(",") + ")"
+}
+
+///|
+// Definitions use only U, CX and gates in the original qelib1.inc.
+// Prefix extensions so they also work with headers that already define them.
+fn standard_spelling(
+  gate : @gate.StandardGate,
+  index : Int32,
+) -> (String, Array[Double], String?) raise ExportError {
+  match gate {
+    I | X | Y | Z | H | S | Sdg | T | Tdg | CH | CX | CY | CZ | CCX =>
+      (gate.name(), [], None)
+    RX(theta) | RY(theta) | RZ(theta) => {
+      let angle = theta.to_angle() catch {
+        @gate.GateError::InvalidAngle(message)
+        | @gate.GateError::InvalidGate(message) =>
+          raise UnsupportedInstruction(index~, message~)
+      }
+      (gate.name(), [angle], None)
+    }
+    CRZ(t) => ("crz", [t], None)
+    Phase(t) => ("u1", [t], None)
+    CPhase(t) => ("cu1", [t], None)
+    U(t, p, l) => ("U", [t, p, l], None)
+    R(t, p) => ("U", [t, p - @math.PI / 2.0, @math.PI / 2.0 - p], None)
+    CU(t, p, l, g) =>
+      (
+        "mqc_cu",
+        [t, p, l, g],
+        Some(
+          "(t,p,l,g) a,b { u1(g+(l+p)/2) a; u1((l-p)/2) b; CX a,b; U(-t/2,0,-(p+l)/2) b; CX a,b; U(t/2,p,0) b; }",
+        ),
+      )
+    SX => ("mqc_sx", [], Some(" a { h a; s a; h a; }"))
+    SXdg => ("mqc_sxdg", [], Some(" a { h a; sdg a; h a; }"))
+    CS => ("mqc_cs", [], Some(" a,b { cu1(pi/2) a,b; }"))
+    CSdg => ("mqc_csdg", [], Some(" a,b { cu1(-pi/2) a,b; }"))
+    CSX => ("mqc_csx", [], Some(" a,b { h b; cu1(pi/2) a,b; h b; }"))
+    CSXdg => ("mqc_csxdg", [], Some(" a,b { h b; cu1(-pi/2) a,b; h b; }"))
+    CRX(t) => ("mqc_crx", [t], Some("(t) a,b { h b; crz(t) a,b; h b; }"))
+    CRY(t) =>
+      (
+        "mqc_cry",
+        [t],
+        Some("(t) a,b { ry(t/2) b; CX a,b; ry(-t/2) b; CX a,b; }"),
+      )
+    Swap => ("mqc_swap", [], Some(" a,b { CX a,b; CX b,a; CX a,b; }"))
+    ISwap =>
+      (
+        "mqc_iswap",
+        [],
+        Some(" a,b { s a; s b; cz a,b; CX a,b; CX b,a; CX a,b; }"),
+      )
+    ISwapDg =>
+      (
+        "mqc_iswapdg",
+        [],
+        Some(" a,b { sdg a; sdg b; cz a,b; CX a,b; CX b,a; CX a,b; }"),
+      )
+    DCX => ("mqc_dcx", [], Some(" a,b { CX a,b; CX b,a; }"))
+    DCXdg => ("mqc_dcxdg", [], Some(" a,b { CX b,a; CX a,b; }"))
+    RZZ(t) => ("mqc_rzz", [t], Some("(t) a,b { CX a,b; rz(t) b; CX a,b; }"))
+    RZX(t) =>
+      ("mqc_rzx", [t], Some("(t) a,b { h b; CX a,b; rz(t) b; CX a,b; h b; }"))
+    RXX(t) =>
+      (
+        "mqc_rxx",
+        [t],
+        Some("(t) a,b { h a; h b; CX a,b; rz(t) b; CX a,b; h a; h b; }"),
+      )
+    RYY(t) =>
+      (
+        "mqc_ryy",
+        [t],
+        Some(
+          "(t) a,b { sdg a; sdg b; h a; h b; CX a,b; rz(t) b; CX a,b; h a; h b; s a; s b; }",
+        ),
+      )
+    ECR =>
+      (
+        "mqc_ecr",
+        [],
+        Some(" a,b { h b; CX a,b; rz(pi/2) b; CX a,b; h b; x a; }"),
+      )
+    CCZ => ("mqc_ccz", [], Some(" a,b,c { h c; ccx a,b,c; h c; }"))
+    CSwap => ("mqc_cswap", [], Some(" a,b,c { CX c,b; ccx a,b,c; CX c,b; }"))
+  }
+}
+
+///|
+fn angle_literal(angle : Double) -> String {
+  let literal = angle.to_string()
+  // OpenQASM requires a decimal point before an exponent.
+  if literal.exact_view().split_once("e") is Some((base, exponent)) &&
+    !base.contains_char('.') {
+    "\{base}.0e\{exponent}"
+  } else {
+    literal
+  }
+}

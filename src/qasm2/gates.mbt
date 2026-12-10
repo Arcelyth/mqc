@@ -14,10 +14,9 @@ priv enum GateBody {
 
 ///|
 /// A call in a declared gate body. The operands are local to that declaration.
-priv struct GateCall {
-  gate : GateDefinition
-  arguments : Array[Expr]
-  operands : Array[Int32]
+priv enum GateCall {
+  Apply(GateDefinition, Array[Expr], Array[Int32])
+  Barrier(Array[Int32])
 }
 
 ///|
