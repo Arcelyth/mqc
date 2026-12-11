@@ -35,33 +35,42 @@ pub fn[Q : @circuit.Qid] serialize(
   let qlabels = Map([])
   let clabels = Map([])
   let cregs = Map([])
+  // A register measurement must cover every bit in declaration order.
+  let register_names = Map([])
   for (name, bits) in circuit.qregs().iter() {
-    label_bits(qlabels, bits, add_register("qreg", name, bits.length()))
+    label_bits(
+      qlabels,
+      bits,
+      add_register("qreg", name, bits.length()),
+      register_names,
+    )
   }
   for (name, bits) in circuit.cregs().iter() {
     let label = add_register("creg", name, bits.length())
     cregs[(name, bits)] = label
-    label_bits(clabels, bits, label)
+    label_bits(clabels, bits, label, register_names)
   }
-  label_loose(qubits, qlabels, n => add_register("qreg", "qregless", n))
-  label_loose(circuit.clbits(), clabels, n => {
+  label_loose(qubits, qlabels, register_names, n => {
+    add_register("qreg", "qregless", n)
+  })
+  label_loose(circuit.clbits(), clabels, register_names, n => {
     add_register("creg", "cregless", n)
   })
 
   let definitions = Map([])
   let instructions = []
   for index, instruction in circuit.instructions() {
-    let (prefix, inner, op) = conditional_instruction(instruction, cregs, index)
-    let line = qasm_line(
-      op,
-      inner.qubits().map(q => qlabels[q]),
-      inner.clbits().map(c => clabels[c]),
+    let line = instruction_line(
+      instruction,
+      qlabels,
+      clabels,
+      cregs,
+      register_names,
       index,
-      conditional=!prefix.is_empty(),
       g => gate_call(g, used, definitions, index),
     )
     if line is Some(text) {
-      instructions.push(prefix + text)
+      instructions.push(text)
     }
   }
   ["OPENQASM 2.0;", "include \"qelib1.inc\";"]
@@ -77,23 +86,27 @@ fn[I : Eq + Hash] label_bits(
   labels : Map[I, String],
   bits : ReadOnlyArray[I],
   name : String,
+  register_names : Map[ArrayView[String], String],
 ) -> Unit {
+  let indexed = ReadOnlyArray::makei(bits.length(), i => bit_key(name, i))
   for i, bit in bits {
-    labels[bit] = bit_key(name, i)
+    labels[bit] = indexed[i]
   }
+  register_names[indexed[:]] = name
 }
 
 ///|
 fn[I : Eq + Hash] label_loose(
   bits : Array[I],
   labels : Map[I, String],
+  register_names : Map[ArrayView[String], String],
   add_register : (Int32) -> String,
 ) -> Unit {
   let loose = ReadOnlyArray::from_iter(
     bits.iter().filter(bit => !labels.contains(bit)),
   )
   if !loose.is_empty() {
-    label_bits(labels, loose, add_register(loose.length()))
+    label_bits(labels, loose, add_register(loose.length()), register_names)
   }
 }
 
@@ -122,12 +135,16 @@ fn export_name(
 }
 
 ///|
-fn[Q] conditional_instruction(
+fn[Q : Eq + Hash] instruction_line(
   instruction : @circuit.Instruction[Q],
+  qlabels : Map[Q, String],
+  clabels : Map[@circuit.ClbitId, String],
   cregs : Map[(String, ReadOnlyArray[@circuit.ClbitId]), String],
+  register_names : Map[ArrayView[String], String],
   index : Int32,
-) -> (String, @circuit.Instruction[Q], @circuit.Operation[Q]) raise ExportError {
-  let (condition, inner, op) = match instruction.operation() {
+  gate_name : (@gate.Gate) -> String raise ExportError,
+) -> String? raise ExportError {
+  let (prefix, inner, op) = match instruction.operation() {
     ControlFlow(IfElse(branch)) => {
       guard branch.on_false().next() is None else {
         raise UnsupportedInstruction(
@@ -135,29 +152,60 @@ fn[Q] conditional_instruction(
           message="OpenQASM 2 has no else branch",
         )
       }
+      let prefix = condition_prefix(branch.condition(), cregs, index)
       let body = branch.on_true()
-      guard body.next() is Some(inner) && body.next() is None else {
+      guard body.next() is Some(inner) else {
         raise UnsupportedInstruction(
           index~,
           message="OpenQASM 2 requires a single instruction in a conditional",
         )
       }
-      (branch.condition(), inner, inner.operation())
+      if body.next() is Some(_) ||
+        (inner.operation() is Measure(_) && inner.qubits().length() > 1) {
+        let measurement = register_measurement(
+          branch.on_true(),
+          qlabels,
+          clabels,
+          register_names,
+          index,
+        )
+        return Some(prefix + measurement)
+      }
+      (prefix, inner, inner.operation())
     }
-    ControlFlow(Guarded(condition, op)) => (condition, instruction, op)
+    ControlFlow(Guarded(condition, op)) =>
+      (condition_prefix(condition, cregs, index), instruction, op)
     ControlFlow(_) =>
       raise UnsupportedInstruction(
         index~,
         message="OpenQASM 2 cannot represent loops",
       )
-    op => return ("", instruction, op)
+    op => ("", instruction, op)
   }
-  guard !(op is (ControlFlow(_) | Barrier)) else {
+  let conditional = !prefix.is_empty()
+  guard !(conditional && op is (ControlFlow(_) | Barrier)) else {
     raise UnsupportedInstruction(
       index~,
       message="a conditional cannot contain control flow or a barrier",
     )
   }
+  let line = qasm_line(
+    op,
+    inner.qubits().map(q => qlabels[q]),
+    inner.clbits().map(c => clabels[c]),
+    index,
+    conditional~,
+    gate_name,
+  )
+  line.map(text => prefix + text)
+}
+
+///|
+fn condition_prefix(
+  condition : &@circuit.Condition,
+  cregs : Map[(String, ReadOnlyArray[@circuit.ClbitId]), String],
+  index : Int32,
+) -> String raise ExportError {
   guard condition.register_equality() is Some(eq) &&
     eq.value >= 0N &&
     cregs.get((eq.name, eq.bits)) is Some(name) else {
@@ -166,7 +214,40 @@ fn[Q] conditional_instruction(
       message="condition must compare a declared classical register with a nonnegative integer",
     )
   }
-  ("if (" + name + " == " + eq.value.to_string() + ") ", inner, op)
+  "if (" + name + " == " + eq.value.to_string() + ") "
+}
+
+///|
+fn[Q : Eq + Hash] register_measurement(
+  body : Iter[@circuit.Instruction[Q]],
+  qlabels : Map[Q, String],
+  clabels : Map[@circuit.ClbitId, String],
+  register_names : Map[ArrayView[String], String],
+  index : Int32,
+) -> String raise ExportError {
+  let wires = []
+  let bits = []
+  for inner in body {
+    guard inner.operation() is Measure(_) &&
+      inner.qubits().length() == inner.clbits().length() else {
+      raise UnsupportedInstruction(
+        index~,
+        message="conditional body must fit in one OpenQASM 2 statement",
+      )
+    }
+    for i, wire in inner.qubits() {
+      wires.push(qlabels[wire])
+      bits.push(clabels[inner.clbits()[i]])
+    }
+  }
+  guard register_names.get(wires[:]) is Some(source) &&
+    register_names.get(bits[:]) is Some(target) else {
+    raise UnsupportedInstruction(
+      index~,
+      message="conditional measurement must cover both registers in order",
+    )
+  }
+  "measure " + source + " -> " + target + ";"
 }
 
 ///|

@@ -207,7 +207,7 @@ fn Parser::program(self : Parser) -> Unit raise Qasm2Error {
         }
       }
       If => self.if_statement(token.span)
-      _ => self.quantum_operation(token, self.instructions)
+      _ => ignore(self.quantum_operation(token, self.instructions))
     }
   }
 }
@@ -349,7 +349,7 @@ fn Parser::operands(self : Parser) -> Array[Operand] raise Qasm2Error {
 }
 
 ///|
-/// Parses a quantum operation.
+/// Parses a quantum operation and returns the name of the register it writes, if any.
 ///
 /// OpenQASM 2.0 quantum operations include:
 ///
@@ -364,7 +364,7 @@ fn Parser::quantum_operation(
   self : Parser,
   token : Token,
   instructions : Array[@circuit.Instruction[@circuit.Qubit]],
-) -> Unit raise Qasm2Error {
+) -> String? raise Qasm2Error {
   let span = token.span
   match token.kind {
     Measure => {
@@ -393,6 +393,7 @@ fn Parser::quantum_operation(
         }
         instructions.push(instruction)
       }
+      Some(target.register.name)
     }
     Reset => {
       let operand = self.operand(Quantum)
@@ -405,8 +406,12 @@ fn Parser::quantum_operation(
           span,
         )
       }
+      None
     }
-    _ => self.apply_gate(token, instructions)
+    _ => {
+      self.apply_gate(token, instructions)
+      None
+    }
   }
 }
 
@@ -430,29 +435,30 @@ fn Parser::if_statement(self : Parser, span : Span) -> Unit raise Qasm2Error {
   ignore(self.expect(RightParen, "')'"))
 
   let body = []
-  self.quantum_operation(self.lexer.next(), body)
+  let destination = self.quantum_operation(self.lexer.next(), body)
   if body.is_empty() {
     return
   }
 
-  // Making IfElse circuit.
   let condition = {
     register,
     expected: @bigint.BigInt::to_string(value, radix=2),
   }
-  let branch = try {
-    let branch = @circuit.Circuit::new([])
-    branch.if_else(
-      condition,
-      @circuit.Circuit::from_op(body),
-      @circuit.Circuit::new([]),
-    )
-    branch
+  // A measurement into the tested register must check the condition only once.
+  let branches = if body.length() == 1 || destination == Some(register.name) {
+    Iter::singleton(body)
+  } else {
+    body.iter().map(instruction => [instruction])
+  }
+  try {
+    let empty = @circuit.Circuit::new([])
+    for operations in branches {
+      let branch = @circuit.Circuit::new([])
+      branch.if_else(condition, @circuit.Circuit::from_op(operations), empty)
+      self.instructions.push_iter(branch.instructions())
+    }
   } catch {
     error => raise span.error(@debug.to_string(error))
-  }
-  for instruction in branch.instructions() {
-    self.instructions.push(instruction)
   }
 }
 

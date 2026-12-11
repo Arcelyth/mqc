@@ -7,3 +7,7 @@ import {
   "moonbitlang/core/math",
   "moonbitlang/core/string",
 }
+
+import {
+  "Arcelyth/mqc/simulator",
+} for "test"
