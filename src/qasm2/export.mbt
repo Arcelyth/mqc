@@ -1,5 +1,7 @@
 ///|
-/// Export a MQC circuit as OpenQASM 2.0 program.
+/// Export an MQC circuit as an OpenQASM 2.0 program.
+/// Invalid or conflicting register and gate names raise an export error.
+/// Only generated declarations receive new names.
 pub fn[Q : @circuit.Qid] serialize(
   circuit : @circuit.Circuit[Q],
 ) -> String raise ExportError {
@@ -24,44 +26,32 @@ pub fn[Q : @circuit.Qid] serialize(
     }
   }
 
-  let used = Map([])
+  let definitions = GateDecls::new(circuit)
   let registers = []
-  fn add_register(keyword : String, name : String, width : Int32) -> String {
-    let name = export_name(name, "reg_", candidate => used.contains(candidate))
-    used[name] = ()
-    registers.push("\{keyword} \{name}[\{width}];")
-    name
-  }
   let qlabels = Map([])
   let clabels = Map([])
   let cregs = Map([])
-  // A register measurement must cover every bit in declaration order.
   let register_names = Map([])
   for (name, bits) in circuit.qregs().iter() {
-    label_bits(
-      qlabels,
-      bits,
-      add_register("qreg", name, bits.length()),
-      register_names,
-    )
+    registers.push("qreg \{name}[\{bits.length()}];")
+    label_bits(qlabels, bits, name, register_names)
   }
   for (name, bits) in circuit.cregs().iter() {
-    let label = add_register("creg", name, bits.length())
-    cregs[(name, bits)] = label
-    label_bits(clabels, bits, label, register_names)
+    registers.push("creg \{name}[\{bits.length()}];")
+    cregs[name] = bits
+    label_bits(clabels, bits, name, register_names)
   }
   label_loose(qubits, qlabels, register_names, n => {
-    add_register("qreg", "qregless", n)
+    let name = definitions.generated_name("qregless")
+    registers.push("qreg \{name}[\{n}];")
+    name
   })
   label_loose(circuit.clbits(), clabels, register_names, n => {
-    add_register("creg", "cregless", n)
+    let name = definitions.generated_name("cregless")
+    registers.push("creg \{name}[\{n}];")
+    name
   })
 
-  let definitions : GateDecls = {
-    reserved: used,
-    entries: Map([]),
-    needs_qelib: false,
-  }
   let instructions = []
   for index, instruction in circuit.instructions() {
     let line = instruction_line(
@@ -76,7 +66,8 @@ pub fn[Q : @circuit.Qid] serialize(
   if definitions.needs_qelib ||
     (registers.is_empty() && instructions.is_empty()) {
     for (name, _) in qelib1 {
-      if used.contains(name) || definitions.entries.contains(name) {
+      if definitions.registers.contains(name) ||
+        definitions.entries.contains(name) {
         raise UnsupportedCircuit(
           message="'\{name}' conflicts with a gate declared by qelib1.inc",
         )
@@ -122,35 +113,11 @@ fn[I : Eq + Hash] label_loose(
 }
 
 ///|
-fn export_name(
-  raw : String,
-  prefix : String,
-  taken : (String) -> Bool,
-) -> String {
-  let escaped = String::from_iter(
-    raw.iter().map(c => if is_word_char(c) { c } else { '_' }),
-  )
-  let valid = try Lexer::new(escaped).next().kind == Identifier catch {
-    _ => false
-  }
-  let base = if valid { escaped } else { prefix + escaped }
-  if !taken(base) {
-    return base
-  }
-  for i = 0; ; i = i + 1 {
-    let name = "\{base}\{i}"
-    if !taken(name) {
-      break name
-    }
-  }
-}
-
-///|
 fn[Q : Eq + Hash] instruction_line(
   instruction : @circuit.Instruction[Q],
   qlabels : Map[Q, String],
   clabels : Map[@circuit.ClbitId, String],
-  cregs : Map[(String, ReadOnlyArray[@circuit.ClbitId]), String],
+  cregs : Map[String, ReadOnlyArray[@circuit.ClbitId]],
   register_names : Map[ArrayView[String], String],
   index : Int32,
   definitions : GateDecls,
@@ -243,18 +210,18 @@ fn[Q : Eq + Hash] conditional_gate(
 ///|
 fn condition_prefix(
   condition : &@circuit.Condition,
-  cregs : Map[(String, ReadOnlyArray[@circuit.ClbitId]), String],
+  cregs : Map[String, ReadOnlyArray[@circuit.ClbitId]],
   index : Int32,
 ) -> String raise ExportError {
   guard condition.register_equality() is Some(eq) &&
     eq.value >= 0N &&
-    cregs.get((eq.name, eq.bits)) is Some(name) else {
+    cregs.get(eq.name) == Some(eq.bits) else {
     raise UnsupportedInstruction(
       index~,
       message="condition must compare a declared classical register with a nonnegative integer",
     )
   }
-  "if (" + name + " == " + eq.value.to_string() + ") "
+  "if (" + eq.name + " == " + eq.value.to_string() + ") "
 }
 
 ///|
@@ -339,14 +306,7 @@ fn[Q] qasm_line(
     }
     Channel(channel) if is_reset(channel) => "reset"
     Gate(gate) => definitions.gate_call(gate, index)
-    Opaque(name, arguments) => {
-      let declared = definitions.opaque_gate(
-        name,
-        arguments.length(),
-        wires.length(),
-      )
-      parameterized_call(declared, arguments[:], index)
-    }
+    Opaque(name, arguments) => parameterized_call(name, arguments[:], index)
     _ =>
       raise UnsupportedInstruction(
         index~,
