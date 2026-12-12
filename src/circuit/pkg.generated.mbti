@@ -129,6 +129,7 @@ pub impl Condition for MeasurementCondition
 pub(all) enum Operation[Q] {
   Barrier
   Gate(@gate.Gate)
+  Opaque(String, ReadOnlyArray[Double])
   Channel(@qinfo.Channel)
   Measure(Measurement)
   ControlFlow(ControlFlow[Q])

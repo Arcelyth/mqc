@@ -135,3 +135,159 @@ test "conditional measurement requires complete registers in matching order" {
     assert_true(result is Err(@qasm2.UnsupportedInstruction(..)))
   }
 }
+
+///|
+test "conditional custom gate keeps its barrier, wire order, and one condition" {
+  let declarations =
+    #|OPENQASM 2.0;
+    #|include "qelib1.inc";
+    #|qreg q[3];
+    #|creg flag[1];
+    #|creg out[3];
+    #|gate fence a,b { barrier b,a; }
+    #|gate pair a,b { x a; fence a,b; CX a,b; }
+  for flag in [0, 1] {
+    let source = declarations +
+      "if (flag == \{flag}) pair q[2],q[0]; measure q -> out;"
+    let original = @qasm2.loads(source)
+    let exported = @qasm2.serialize(original)
+    assert_eq(
+      exported.split("\n").filter(line => line.has_prefix("if ")).count(),
+      1,
+    )
+    let restored = @qasm2.loads(exported)
+    for circuit in [original, restored] {
+      guard circuit.instructions().next() is Some(i) &&
+        i.operation() is ControlFlow(IfElse(branch)) else {
+        fail("expected one conditional gate call")
+      }
+      let body = branch.on_true().collect()
+      assert_eq(body.map(i => i.operation().name()), ["x", "barrier", "cx"])
+      assert_eq(body[1].targets().map(q => q.id()), [0U, 2U])
+      let result = @simulator.StateVectorSimulator::new().run(circuit)
+      let expected = 1 - flag
+      assert_eq(result.records_for("out[0]"), [[[expected]]])
+      assert_eq(result.records_for("out[1]"), [[[0]]])
+      assert_eq(result.records_for("out[2]"), [[[expected]]])
+    }
+  }
+}
+
+///|
+test "opaque calls preserve arguments, operands, and declaration identity" {
+  let source =
+    #|OPENQASM 2.0;
+    #|opaque pulse(theta,phi) a,b;
+    #|opaque idle a;
+    #|gate pair(t) a,b { pulse(t,2*t) b,a; }
+    #|qreg q[2];
+    #|creg c[1];
+    #|pair(1.25) q[0],q[1];
+    #|pulse(3,4) q[0],q[1];
+    #|if (c == 1) idle q[0];
+  let original = @qasm2.loads(source)
+  let exported = @qasm2.serialize(original)
+  assert_eq(
+    exported.split("\n").filter(line => line.has_prefix("opaque ")).count(),
+    2,
+  )
+  for circuit in [original, @qasm2.loads(exported)] {
+    let ops = circuit.instructions().collect()
+    guard ops[0].operation() is Opaque("pulse", a) &&
+      ops[1].operation() is Opaque("pulse", b) else {
+      fail("expected both opaque calls")
+    }
+    assert_eq(a[:].to_owned(), [1.25, 2.5])
+    assert_eq(b[:].to_owned(), [3.0, 4.0])
+    assert_eq(ops[0].targets().map(q => q.id()), [1U, 0U])
+    assert_eq(ops[1].targets().map(q => q.id()), [0U, 1U])
+    let result = Ok(@simulator.StateVectorSimulator::new().simulate(circuit)) catch {
+      e => Err(e)
+    }
+    assert_true(
+      result
+      is Err(
+        @simulator.StateError::InvalidGate(
+          "opaque gate 'pulse' has no implementation",
+        ),
+      ),
+    )
+  }
+}
+
+///|
+test "a barrier-only gate and skipped opaque call round-trip with name collisions" {
+  let source =
+    #|OPENQASM 2.0;
+    #|opaque mqc_gate a;
+    #|gate fence a { barrier a; }
+    #|gate pulse a { mqc_gate a; fence a; }
+    #|qreg q[1];
+    #|creg c[1];
+    #|if (c == 1) pulse q[0];
+    #|if (c == 0) fence q[0];
+    #|if (c == 1) fence q[0];
+    #|measure q -> c;
+  let exported = @qasm2.serialize(@qasm2.loads(source))
+  assert_eq(
+    exported.split("\n").filter(line => line.has_prefix("gate ")).count(),
+    2,
+  )
+  let restored = @qasm2.loads(exported)
+  assert_eq(@qasm2.serialize(restored), exported)
+  let result = @simulator.DensityMatrixSimulator::new().run(restored)
+  assert_eq(result.records_for("c[0]"), [[[0]]])
+}
+
+///|
+test "registers named after library gates keep their names and measurement keys" {
+  let source =
+    #|OPENQASM 2.0;
+    #|qreg x[2];
+    #|creg h[2];
+    #|U(pi,0,pi) x[0];
+    #|CX x[0],x[1];
+    #|if (h == 0) measure x -> h;
+  let original = @qasm2.loads(source)
+  let exported = @qasm2.serialize(original)
+  let restored = @qasm2.loads(exported)
+  assert_true(original.qregs() == restored.qregs())
+  assert_true(original.cregs() == restored.cregs())
+  let result = @simulator.StateVectorSimulator::new().run(restored)
+  assert_eq(result.records_for("h[0]"), [[[1]]])
+  assert_eq(result.records_for("h[1]"), [[[1]]])
+}
+
+///|
+test "opaque x stays opaque and keeps its name" {
+  let source = "OPENQASM 2.0; opaque x a; qreg q[1]; x q[0];"
+  let restored = @qasm2.loads(@qasm2.serialize(@qasm2.loads(source)))
+  assert_true(
+    restored.instructions().next().unwrap().operation() is Opaque("x", _),
+  )
+}
+
+///|
+test "required library conflicts raise an export error" {
+  let library_source =
+    #|OPENQASM 2.0;
+    #|include "qelib1.inc";
+    #|qreg q[1];
+    #|h q[0];
+  let gates = @qasm2.loads(library_source)
+  for source in ["qreg q[1]; creg x[1];", "opaque x a; qreg q[1]; x q;"] {
+    let circuit = @qasm2.loads("OPENQASM 2.0; " + source)
+    let restored = @qasm2.loads(@qasm2.serialize(circuit))
+    assert_true(restored.cregs() == circuit.cregs())
+    circuit.append(gates.instructions().next().unwrap())
+    let result = Ok(@qasm2.serialize(circuit)) catch { e => Err(e) }
+    assert_true(
+      result
+      is Err(
+        @qasm2.UnsupportedCircuit(
+          message="'x' conflicts with a gate declared by qelib1.inc",
+        ),
+      ),
+    )
+  }
+}

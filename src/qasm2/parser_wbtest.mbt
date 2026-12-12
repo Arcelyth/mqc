@@ -5,7 +5,7 @@ test "Parser parses custom includes and consumes its source once" {
     #|include "pair.inc";
     #|qreg q[2];
     #|pair q[1],q[0];
-  let parser = @qasm2.Parser::new(source, resolve_include=path => {
+  let parser = Parser::new(source, resolve_include=path => {
     if path == "pair.inc" {
       Some("gate pair a,b { CX a,b; }")
     } else {
@@ -21,6 +21,6 @@ test "Parser parses custom includes and consumes its source once" {
   let repeated = Ok(parser.parse()) catch { error => Err(error) }
   assert_true(
     repeated
-    is Err(@qasm2.Parse(message="expected 'OPENQASM', found end of input", ..)),
+    is Err(Parse(message="expected 'OPENQASM', found end of input", ..)),
   )
 }

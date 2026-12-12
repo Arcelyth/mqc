@@ -24,7 +24,7 @@ pub fn[Q : @circuit.Qid] serialize(
     }
   }
 
-  let used = Map::from_iter(qelib1.iter().map(g => (g.0, ())))
+  let used = Map([])
   let registers = []
   fn add_register(keyword : String, name : String, width : Int32) -> String {
     let name = export_name(name, "reg_", candidate => used.contains(candidate))
@@ -57,25 +57,36 @@ pub fn[Q : @circuit.Qid] serialize(
     add_register("creg", "cregless", n)
   })
 
-  let definitions = Map([])
+  let definitions : GateDecls = {
+    reserved: used,
+    entries: Map([]),
+    needs_qelib: false,
+  }
   let instructions = []
   for index, instruction in circuit.instructions() {
     let line = instruction_line(
-      instruction,
-      qlabels,
-      clabels,
-      cregs,
-      register_names,
-      index,
-      g => gate_call(g, used, definitions, index),
+      instruction, qlabels, clabels, cregs, register_names, index, definitions,
     )
     if line is Some(text) {
       instructions.push(text)
     }
   }
-  ["OPENQASM 2.0;", "include \"qelib1.inc\";"]
+  let header = ["OPENQASM 2.0;"]
+  // An empty circuit still needs a statement after the version header.
+  if definitions.needs_qelib ||
+    (registers.is_empty() && instructions.is_empty()) {
+    for (name, _) in qelib1 {
+      if used.contains(name) || definitions.entries.contains(name) {
+        raise UnsupportedCircuit(
+          message="'\{name}' conflicts with a gate declared by qelib1.inc",
+        )
+      }
+    }
+    header.push("include \"qelib1.inc\";")
+  }
+  header
   .iter()
-  .concat(definitions.values().map(entry => entry.1))
+  .concat(definitions.lines())
   .concat(registers.iter())
   .concat(instructions.iter())
   .join("\n")
@@ -142,7 +153,7 @@ fn[Q : Eq + Hash] instruction_line(
   cregs : Map[(String, ReadOnlyArray[@circuit.ClbitId]), String],
   register_names : Map[ArrayView[String], String],
   index : Int32,
-  gate_name : (@gate.Gate) -> String raise ExportError,
+  definitions : GateDecls,
 ) -> String? raise ExportError {
   let (prefix, inner, op) = match instruction.operation() {
     ControlFlow(IfElse(branch)) => {
@@ -162,14 +173,18 @@ fn[Q : Eq + Hash] instruction_line(
       }
       if body.next() is Some(_) ||
         (inner.operation() is Measure(_) && inner.qubits().length() > 1) {
-        let measurement = register_measurement(
-          branch.on_true(),
-          qlabels,
-          clabels,
-          register_names,
-          index,
-        )
-        return Some(prefix + measurement)
+        let statement = if inner.operation() is Measure(_) {
+          register_measurement(
+            branch.on_true(),
+            qlabels,
+            clabels,
+            register_names,
+            index,
+          )
+        } else {
+          conditional_gate(branch.on_true(), qlabels, definitions, index)
+        }
+        return Some(prefix + statement)
       }
       (prefix, inner, inner.operation())
     }
@@ -183,21 +198,46 @@ fn[Q : Eq + Hash] instruction_line(
     op => ("", instruction, op)
   }
   let conditional = !prefix.is_empty()
-  guard !(conditional && op is (ControlFlow(_) | Barrier)) else {
-    raise UnsupportedInstruction(
-      index~,
-      message="a conditional cannot contain control flow or a barrier",
-    )
-  }
   let line = qasm_line(
     op,
     inner.qubits().map(q => qlabels[q]),
     inner.clbits().map(c => clabels[c]),
     index,
     conditional~,
-    gate_name,
+    definitions,
   )
   line.map(text => prefix + text)
+}
+
+///|
+/// Write a gate body using local qubit names, then call it on the circuit wires.
+fn[Q : Eq + Hash] conditional_gate(
+  body : Iter[@circuit.Instruction[Q]],
+  qlabels : Map[Q, String],
+  definitions : GateDecls,
+  index : Int32,
+) -> String raise ExportError {
+  let formals : Map[Q, String] = Map([])
+  let lines = []
+  for instruction in body {
+    let op = instruction.operation()
+    guard op is (Gate(_) | Opaque(_, _) | Barrier) &&
+      instruction.clbits().is_empty() else {
+      raise UnsupportedInstruction(
+        index~,
+        message="only gates and barriers can appear in a gate body",
+      )
+    }
+    let wires = instruction
+      .qubits()
+      .map(q => formals.get_or_init(q, () => "q\{formals.length()}"))
+    if qasm_line(op, wires, [], index, conditional=false, definitions)
+      is Some(line) {
+      lines.push(line)
+    }
+  }
+  let name = definitions.gate_body(formals.values().join(","), lines.join(" "))
+  name + " " + formals.keys().map(q => qlabels[q]).join(",") + ";"
 }
 
 ///|
@@ -257,7 +297,7 @@ fn[Q] qasm_line(
   bits : ReadOnlyArray[String],
   index : Int32,
   conditional~ : Bool,
-  gate_name : (@gate.Gate) -> String raise ExportError,
+  definitions : GateDecls,
 ) -> String? raise ExportError {
   if op is Measure(_) {
     guard bits.length() == wires.length() else {
@@ -286,9 +326,27 @@ fn[Q] qasm_line(
     )
   }
   let name = match op {
-    Barrier => if wires.is_empty() { return None } else { "barrier" }
+    Barrier => {
+      if wires.is_empty() {
+        return None
+      }
+      if conditional {
+        let args = formal_names("q", wires.length())
+        definitions.gate_body(args, "barrier " + args + ";")
+      } else {
+        "barrier"
+      }
+    }
     Channel(channel) if is_reset(channel) => "reset"
-    Gate(gate) => gate_name(gate)
+    Gate(gate) => definitions.gate_call(gate, index)
+    Opaque(name, arguments) => {
+      let declared = definitions.opaque_gate(
+        name,
+        arguments.length(),
+        wires.length(),
+      )
+      parameterized_call(declared, arguments[:], index)
+    }
     _ =>
       raise UnsupportedInstruction(
         index~,
@@ -311,61 +369,6 @@ fn is_reset(channel : @qinfo.Channel) -> Bool {
 }
 
 ///|
-fn gate_call(
-  gate : @gate.Gate,
-  used : Map[String, Unit],
-  definitions : Map[String, (@gate.Gate, String)],
-  index : Int32,
-) -> String raise ExportError {
-  let (base, angles, definition) = match gate {
-    Standard(g) => standard_spelling(g, index)
-    _ => {
-      guard gate.arity() > 0 else {
-        raise UnsupportedInstruction(
-          index~,
-          message="OpenQASM 2 gates need at least one qubit",
-        )
-      }
-      let args = Int32::until(0, gate.arity()).map(i => "q\{i}").join(",")
-      (gate.name(), [], Some(" " + args + ";"))
-    }
-  }
-  let name = match definition {
-    None => base
-    Some(tail) => {
-      let name = export_name(base, "gate_", candidate => {
-        match definitions.get(candidate) {
-          Some((previous, _)) =>
-            !(physical_equal(previous, gate) ||
-            (
-              previous is Standard(a) &&
-              gate is Standard(b) &&
-              a.name() == b.name()
-            ))
-          None => used.contains(candidate)
-        }
-      })
-      if !definitions.contains(name) {
-        let keyword = if gate is Standard(_) { "gate" } else { "opaque" }
-        definitions[name] = (gate, keyword + " " + name + tail)
-        used[name] = ()
-      }
-      name
-    }
-  }
-  if angles.is_empty() {
-    return name
-  }
-  let values = angles.map(angle => {
-    guard angle.is_finite() else {
-      raise UnsupportedInstruction(index~, message="gate angle must be finite")
-    }
-    angle_literal(angle)
-  })
-  name + "(" + values.join(",") + ")"
-}
-
-///|
 // Definitions use only U, CX and gates in the original qelib1.inc.
 // Prefix extensions so they also work with headers that already define them.
 fn standard_spelling(
@@ -373,7 +376,8 @@ fn standard_spelling(
   index : Int32,
 ) -> (String, Array[Double], String?) raise ExportError {
   match gate {
-    I | X | Y | Z | H | S | Sdg | T | Tdg | CH | CX | CY | CZ | CCX =>
+    CX => ("CX", [], None)
+    I | X | Y | Z | H | S | Sdg | T | Tdg | CH | CY | CZ | CCX =>
       (gate.name(), [], None)
     RX(theta) | RY(theta) | RZ(theta) => {
       let angle = theta.to_angle() catch {

@@ -23,6 +23,12 @@ pub fn[Q : Qid] Instruction::new(
       None
     }
     Gate(gate) => Some(gate.shape())
+    Opaque(_, _) => {
+      guard !qubits.is_empty() && clbits.is_empty() else {
+        raise InvalidGate("an opaque gate needs quantum operands only")
+      }
+      None
+    }
     Channel(channel) => Some(channel.shape())
     Measure(measurement) => Some(measurement.shape)
     GlobalPhase(_) => Some(try! @maths.Shape::new([]))
@@ -183,6 +189,7 @@ pub fn[Q] Instruction::record_width(self : Instruction[Q]) -> Int32 {
     ControlFlow(IfElse(branch)) => branch.width
     Measure(_) => self.qubits.length()
     Barrier
+    | Opaque(_, _)
     | Gate(_)
     | Channel(_)
     | GlobalPhase(_)

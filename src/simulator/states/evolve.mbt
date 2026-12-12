@@ -61,6 +61,9 @@ fn checked_unitary_kernel(
   targets : Array[Int32],
   shape : @maths.Shape,
 ) -> @kernel.Kernel raise StateError {
+  if operation is Opaque(name, _) {
+    raise InvalidGate("opaque gate '\{name}' has no implementation")
+  }
   guard operation.gate() is Some(gate) else {
     raise InvalidGate("unsupported operation: " + operation.name())
   }

@@ -4,6 +4,8 @@ pub(all) enum Operation[Q] {
   /// Preserve the order of operations on the listed wires across this point.
   Barrier
   Gate(@gate.Gate)
+  /// A named gate call whose implementation is supplied outside the circuit.
+  Opaque(String, ReadOnlyArray[Double])
   Channel(@qinfo.Channel)
   Measure(Measurement)
   ControlFlow(ControlFlow[Q])
@@ -15,6 +17,7 @@ pub fn[Q] Operation::name(self : Operation[Q]) -> String {
   match self {
     Barrier => "barrier"
     Gate(gate) => gate.name()
+    Opaque(name, _) => name
     Channel(channel) => channel.name()
     Measure(_) => "Measure"
     ControlFlow(flow) => flow.name()
@@ -40,6 +43,7 @@ fn[Q, R] Operation::map_wires(
   match self {
     Barrier => Barrier
     Gate(gate) => Gate(gate)
+    Opaque(name, arguments) => Opaque(name, arguments)
     Channel(channel) => Channel(channel)
     Measure(measurement) => Measure(measurement)
     GlobalPhase(phase) => GlobalPhase(phase)
@@ -57,7 +61,7 @@ fn[Q] Operation::assign_parameters(
     GlobalPhase(phase) =>
       GlobalPhase(GlobalPhase::new(phase.angle.assign(bindings)))
     ControlFlow(flow) => ControlFlow(flow.assign_parameters(bindings))
-    Barrier | Channel(_) | Measure(_) => self
+    Barrier | Opaque(_, _) | Channel(_) | Measure(_) => self
   }
 }
 
@@ -73,7 +77,7 @@ fn[Q] Operation::parameters(self : Operation[Q]) -> Array[String] {
       names.sort_by(String::lexical_compare)
       names
     }
-    Barrier | Channel(_) | Measure(_) => []
+    Barrier | Opaque(_, _) | Channel(_) | Measure(_) => []
   }
 }
 
@@ -112,7 +116,7 @@ fn[Q] Operation::collect_symbols(
 fn[Q] Operation::parameter_symbols(self : Operation[Q]) -> Array[Parameter] {
   match self {
     Gate(gate) => gate.parameters()
-    Barrier | Channel(_) | Measure(_) => []
+    Barrier | Opaque(_, _) | Channel(_) | Measure(_) => []
     GlobalPhase(phase) => phase.angle.parameters()
     ControlFlow(Guarded(_, inner)) => inner.parameter_symbols()
     ControlFlow(_) => {

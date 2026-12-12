@@ -4,7 +4,7 @@
 ///
 /// The parser consumes tokens from the lexer, maintains a symbol table,
 /// and produces a flat sequence of circuit instructions.
-struct Parser {
+priv struct Parser {
   mut lexer : Lexer
   symbols : Map[String, Symbol]
   mut num_qubits : Int32
@@ -22,7 +22,7 @@ struct Parser {
 /// Create a parser for one OpenQASM 2.0 source. The resolver supplies source
 /// for custom includes. The limits apply to declared wires and expanded
 /// instructions.
-pub fn Parser::new(
+fn Parser::new(
   source : String,
   resolve_include? : (String) -> String?,
   max_wires~ : Int32 = 100_000,
@@ -46,7 +46,7 @@ pub fn Parser::new(
 
 ///|
 /// Consume the source and build a circuit.
-pub fn Parser::parse(
+fn Parser::parse(
   self : Parser,
 ) -> @circuit.Circuit[@circuit.Qubit] raise Qasm2Error {
   let start = self.lexer.peek().span
@@ -444,8 +444,11 @@ fn Parser::if_statement(self : Parser, span : Span) -> Unit raise Qasm2Error {
     register,
     expected: @bigint.BigInt::to_string(value, radix=2),
   }
-  // A measurement into the tested register must check the condition only once.
-  let branches = if body.length() == 1 || destination == Some(register.name) {
+  // Keep the guard around a measurement that writes the tested register.
+  // A barrier inside a gate must also stay inside the guarded gate body.
+  let branches = if body.length() == 1 ||
+    destination == Some(register.name) ||
+    body.iter().any(i => i.operation() is Barrier) {
     Iter::singleton(body)
   } else {
     body.iter().map(instruction => [instruction])
@@ -681,7 +684,12 @@ fn Parser::expand_gate(
       }
     }
     Undefined(name) =>
-      raise span.error("opaque gate '\{name}' has no implementation")
+      self.emit(
+        instructions,
+        Opaque(name, ReadOnlyArray::from_array(arguments)),
+        qubits,
+        span,
+      )
   }
 }
 
