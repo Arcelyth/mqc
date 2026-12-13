@@ -219,3 +219,55 @@ test "a named measurement must be available on both paths" {
   circuit.append(guarded)
   check_amplitudes(circuit)
 }
+
+///|
+test "counted loops preserve nested bodies and avoid declared names" {
+  let source =
+    #|include "stdgates.inc";
+    #|qubit[1] i0;
+    #|qubit[1] q;
+    #|bit[1] c;
+    #|for int i in [1:2:5] {
+    #|  for int j in [0:1] x q;
+    #|  if (!c[0]) { x q; }
+    #|  c = measure q;
+    #|}
+  let circuit = @qasm3.loads(source)
+  let text = @qasm3.serialize(circuit)
+  assert_true(text.contains("for int i1 in [0:2]"))
+  let restored = @qasm3.loads(text)
+  guard restored.instructions().next() is Some(inst) &&
+    inst.operation() is ControlFlow(ForLoop(block)) else {
+    fail("expected a counted loop")
+  }
+  assert_eq(block.count(), 3)
+  let sim = @simulator.StateVectorSimulator::new()
+  assert_eq(sim.run(restored).records.to_array(), [1, 1, 1])
+}
+
+///|
+test "while loops use standard syntax and local simulation limits" {
+  let q = @circuit.QubitId(0U)
+  let flip = @circuit.Instruction::new(Gate(@gate.Gate::standard(X)), [q])
+  let measure = @circuit.measure([q], key="flag")
+  let body = @circuit.Circuit::from_op([flip, measure])
+  let circuit = body.copy()
+  circuit.while_loop(
+    @circuit.MeasurementCondition::Nonzero("flag"),
+    body,
+    max_iterations=3,
+  )
+  let text = @qasm3.serialize(circuit)
+  assert_true(text.contains("while (flag) {"))
+  assert_false(text.contains("@"))
+  let restored = @qasm3.loads(text)
+  let sim = @simulator.StateVectorSimulator::new()
+  assert_eq(sim.run(restored).records_for("flag"), [[[1], [0]]])
+  let source =
+    #|qubit q;
+    #|bit c;
+    #|while (!c) { c = measure q; }
+  let bounded = @qasm3.parse(source).to_circuit()
+  let result = Ok(sim.run(bounded)) catch { e => Err(e) }
+  assert_true(result is Err(@simulator.StateError::IterationLimit(1024)))
+}

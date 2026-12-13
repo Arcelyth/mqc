@@ -35,6 +35,8 @@ pub(all) enum Binding {
 
 ///|
 priv struct Builder {
+  // Stores active loop variable.
+  indices : Map[String, () -> Int32]
   symbols : Map[String, Binding]
   ops : Array[@circuit.Instruction[@circuit.Qubit]]
   mut nq : Int32
@@ -51,6 +53,7 @@ fn Builder::build(
   max_instructions~ : Int32 = 100_000,
 ) -> @circuit.Circuit[@circuit.Qubit] raise BuildError {
   let b : Builder = {
+    indices: {},
     symbols: {},
     ops: [],
     nq: 0,
@@ -195,6 +198,8 @@ fn Builder::operation(
         b.operation(child)
       }
     If(cond, yes, no) => b.branch(cond, yes, no)
+    For(ty, name, domain, body) => b.for_loop(ty, name, domain, body)
+    While(cond, body) => b.while_loop(cond, body)
     _ => raise stmt.span.build_error("unsupported circuit statement")
   }
 }
@@ -388,6 +393,8 @@ fn Builder::numeric_expr(
             Fixed({ value, integer: false, })
           } else if b.symbols.get(key) is Some(Constant(n)) {
             Fixed(n)
+          } else if b.indices.get(key) is Some(index) {
+            Fixed({ value: index().to_double(), integer: true, })
           } else {
             raise expr.span.build_error("unknown numeric parameter '\{key}'")
           }
@@ -696,22 +703,28 @@ fn Builder::predicate(
 }
 
 ///|
-fn Builder::branch_body(
+fn Builder::block_body(
   b : Builder,
   stmt : Spanned[Stmt]?,
 ) -> @circuit.Circuit[@circuit.Qubit] raise BuildError {
+  guard stmt is Some(s) else { return try! @circuit.Circuit::new([]) }
   let sub = { ..b, ops: [], phase: 0, }
-  let circuit : @circuit.Circuit[@circuit.Qubit] = try! @circuit.Circuit::new([])
-  if stmt is Some(s) {
-    sub.operation(s)
-    try {
-      circuit.extend_ops(sub.ops)
-      circuit.set_global_phase(@circuit.ParamExpr::constant(sub.phase))
-    } catch {
-      e => raise s.span.build_error(@debug.to_string(e))
-    }
+  sub.operation(s)
+  sub.finish_block(s.span)
+}
+
+///|
+fn Builder::finish_block(
+  b : Builder,
+  span : Span,
+) -> @circuit.Circuit[@circuit.Qubit] raise BuildError {
+  try {
+    let circuit = @circuit.Circuit::from_op(b.ops)
+    circuit.set_global_phase(@circuit.ParamExpr::constant(b.phase))
+    circuit
+  } catch {
+    e => raise span.build_error(@debug.to_string(e))
   }
-  circuit
 }
 
 ///|
@@ -723,11 +736,132 @@ fn Builder::branch(
 ) -> Unit raise BuildError {
   b.budget.reserve(1, cond.span.source_range())
   let condition = b.predicate(cond, 0)
-  let on_true = b.branch_body(Some(yes))
-  let on_false = b.branch_body(no)
+  let on_true = b.block_body(Some(yes))
+  let on_false = b.block_body(no)
+  b.append_block(cond.span, c => c.if_else(condition, on_true, on_false))
+}
+
+///|
+const MAX_ITERATIONS = 1024
+
+///|
+fn Builder::while_loop(
+  b : Builder,
+  cond : Spanned[Expr],
+  body : Spanned[Stmt],
+) -> Unit raise BuildError {
+  b.budget.reserve(1, cond.span.source_range())
+  let condition = b.predicate(cond, 0)
+  let circuit = b.block_body(Some(body))
+  b.append_block(cond.span, c => {
+    c.while_loop(condition, circuit, max_iterations=MAX_ITERATIONS)
+  })
+}
+
+///|
+/// Ranges include both endpoints. Keep the arithmetic wide until the count
+/// fits in the circuit, without allocating an array for the range.
+fn Builder::loop_values(
+  b : Builder,
+  domain : Spanned[Iteration],
+  unsigned : Bool,
+) -> (Int32, (Int32) -> Int32) raise BuildError {
+  match domain.value {
+    Set(items) => {
+      let values = items.map(e => b.integer(e))
+      guard !unsigned || !values.iter().any(n => n < 0) else {
+        raise domain.span.build_error("negative value for uint loop variable")
+      }
+      (values.length(), i => values[i])
+    }
+    Range(bounds) => {
+      guard bounds.value.start is Some(a) && bounds.value.stop is Some(z) else {
+        raise bounds.span.build_error("expected both loop bounds")
+      }
+      let start = b.integer(a).to_int64()
+      let stop = b.integer(z).to_int64()
+      let step = bounds.value.step
+        .map(e => b.integer(e))
+        .unwrap_or(1)
+        .to_int64()
+      guard step != 0 else { raise bounds.span.build_error("zero loop step") }
+      let count = if (step > 0 && start > stop) || (step < 0 && start < stop) {
+        0L
+      } else {
+        (stop - start) / step + 1L
+      }
+      guard count <= 2147483647L else {
+        raise bounds.span.build_error("loop count exceeds Int32")
+      }
+      fn value(i : Int32) -> Int32 {
+        (start + step * i.to_int64()).to_int()
+      }
+      let n = count.to_int()
+      if unsigned && n > 0 && (start < 0 || value(n - 1) < 0) {
+        raise domain.span.build_error("negative value for uint loop variable")
+      }
+      (n, value)
+    }
+    Expression(_) =>
+      raise domain.span.build_error("expected an integer range or set")
+  }
+}
+
+///|
+fn Builder::for_loop(
+  b : Builder,
+  ty : Spanned[Type],
+  name : Spanned[StringView],
+  domain : Spanned[Iteration],
+  body : Spanned[Stmt],
+) -> Unit raise BuildError {
+  guard ty.value is (Int(None) | UInt(None)) else {
+    raise ty.span.build_error("expected int or uint loop variable")
+  }
+  let (count, value) = b.loop_values(domain, ty.value is UInt(_))
+  b.budget.reserve(1, domain.span.source_range())
+  if count == 0 {
+    return
+  }
+  let key = name.value.to_owned()
+  guard !b.symbols.contains(key) &&
+    !b.indices.contains(key) &&
+    @builder.math_constant(name.value) is None else {
+    raise name.span.build_error("loop variable is already declared")
+  }
+  // Build the first iteration once. A read in any nested block also counts.
+  let mut used = false
+  let mut current = value(0)
+  b.indices[key] = () => {
+    used = true
+    current
+  }
+  defer b.indices.remove(key)
+  let first = { ..b, ops: [], phase: 0, }
+  first.operation(body)
+  if !used {
+    let circuit = first.finish_block(body.span)
+    b.append_block(domain.span, c => c.for_loop(count, circuit))
+    return
+  }
+  b.budget.reserve(count, domain.span.source_range())
+  b.ops.push_iter(first.ops.iter())
+  b.add_phase(first.phase, body.span)
+  for i in 1..<count {
+    current = value(i)
+    b.operation(body)
+  }
+}
+
+///|
+fn Builder::append_block(
+  b : Builder,
+  span : Span,
+  append : (@circuit.Circuit[@circuit.Qubit]) -> Unit raise @circuit.CircuitError,
+) -> Unit raise BuildError {
   let wrapper = try! @circuit.Circuit::new([])
-  wrapper.if_else(condition, on_true, on_false) catch {
-    e => raise cond.span.build_error(@debug.to_string(e))
+  append(wrapper) catch {
+    e => raise span.build_error(@debug.to_string(e))
   }
   b.ops.push_iter(wrapper.instructions())
 }

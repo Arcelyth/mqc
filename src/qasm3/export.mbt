@@ -122,7 +122,7 @@ fn[I : Eq + Hash] declare_wires(
 }
 
 ///|
-/// Check both arms before choosing the include and declaring measurement keys.
+/// Check nested blocks before choosing the include and declaring measurement keys.
 fn[Q] scan_instructions(
   instructions : Iter[@circuit.Instruction[Q]],
   keys : Map[String, ReadOnlyArray[String]],
@@ -133,6 +133,16 @@ fn[Q] scan_instructions(
       ControlFlow(IfElse(branch)) => {
         collect_keys(branch.condition(), keys)
         for child in branch.on_true().concat(branch.on_false()) {
+          scan(child.operation())
+        }
+      }
+      ControlFlow(ForLoop(block)) if block.count() > 0 =>
+        for child in block.body() {
+          scan(child.operation())
+        }
+      ControlFlow(WhileLoop(block)) => {
+        collect_keys(block.condition(), keys)
+        for child in block.body() {
           scan(child.operation())
         }
       }
@@ -288,7 +298,9 @@ fn[Q : @circuit.Qid] write_body(
   let lines = if keys.is_empty() { declarations } else { [] }
   // A key is available after a branch only if both paths have written it.
   let mut measured = @hashmap.empty()
-  fn start_if(
+  let mut counter = 0
+  fn start_condition(
+    keyword : String,
     condition : &@circuit.Condition,
     index : Int32,
     indent : String,
@@ -296,7 +308,7 @@ fn[Q : @circuit.Qid] write_body(
     let predicate = condition_text(
       condition, clabels, registers, keys, measured, index,
     )
-    lines.push(indent + "if (" + predicate + ") {")
+    lines.push(indent + keyword + " (" + predicate + ") {")
   }
   fn write(
     inst : @circuit.Instruction[Q],
@@ -306,7 +318,7 @@ fn[Q : @circuit.Qid] write_body(
   ) -> Unit raise ExportError {
     match op {
       ControlFlow(IfElse(branch)) => {
-        start_if(branch.condition(), index, indent)
+        start_condition("if", branch.condition(), index, indent)
         let before = measured
         for child in branch.on_true() {
           write(child, child.operation(), index, indent + "  ")
@@ -324,8 +336,42 @@ fn[Q : @circuit.Qid] write_body(
         })
         lines.push(indent + "}")
       }
+      ControlFlow(ForLoop(block)) => {
+        if block.count() == 0 {
+          return
+        }
+        while names.contains("i\{counter}") || keys.contains("i\{counter}") {
+          counter += 1
+        }
+        lines.push(indent + "for int i\{counter} in [0:\{block.count() - 1}] {")
+        counter += 1
+        for child in block.body() {
+          write(child, child.operation(), index, indent + "  ")
+        }
+        lines.push(indent + "}")
+      }
+      ControlFlow(WhileLoop(block)) => {
+        start_condition("while", block.condition(), index, indent)
+        let before = measured
+        for child in block.body() {
+          write(child, child.operation(), index, indent + "  ")
+        }
+        // The condition is read again after the body, which may replace a key.
+        ignore(
+          condition_text(
+            block.condition(),
+            clabels,
+            registers,
+            keys,
+            measured,
+            index,
+          ),
+        )
+        measured = before.filter((bit, key) => measured.get(bit) == Some(key))
+        lines.push(indent + "}")
+      }
       ControlFlow(Guarded(condition, inner)) => {
-        start_if(condition, index, indent)
+        start_condition("if", condition, index, indent)
         write(inst, inner, index, indent + "  ")
         lines.push(indent + "}")
       }

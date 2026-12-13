@@ -106,3 +106,43 @@ test "loads counts broadcast gates in both branches against the same limit" {
   let instructions = load_error(source, max_instructions=6)
   assert_eq(instructions.message, "circuit expansion limit exceeded")
 }
+
+///|
+test "for indices use inclusive ranges, explicit sets and scoped integer values" {
+  let source =
+    #|include "stdgates.inc";
+    #|qubit[3] q;
+    #|for int i in [2:-1:0] x q[i];
+    #|for uint i in {0,2} x q[i];
+    #|for int i in [1:0] x q;
+    #|bit[3] c = measure q;
+  let circuit = @qasm3.loads(source)
+  let sim = @simulator.StateVectorSimulator::new()
+  assert_eq(sim.run(circuit).records.to_array(), [0, 1, 0])
+  assert_true(load_error("for int i in [0:0:1] {}").message.contains("zero"))
+  assert_true(
+    load_error("qubit q; for int i in [0:1000000] U(i,0,0) q;").message.contains(
+      "limit",
+    ),
+  )
+}
+
+///|
+test "nested loops resolve outer indices and keep independent bodies compact" {
+  let source =
+    #|qubit[2] q;
+    #|for int i in [0:1] {
+    #|  gphase(i + 1);
+    #|  for int j in [0:2] U(i,0,0) q[i];
+    #|}
+  let circuit = @qasm3.loads(source)
+  assert_eq(circuit.global_phase().constant_value(), Some(3.0))
+  assert_eq(circuit.length(), 2)
+  for i, inst in circuit.instructions() {
+    guard inst.operation() is ControlFlow(ForLoop(block)) else {
+      fail("expected a counted loop")
+    }
+    assert_eq(block.count(), 3)
+    assert_eq(inst.targets(), [@circuit.QubitId(i.reinterpret_as_uint())])
+  }
+}
