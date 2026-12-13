@@ -46,7 +46,11 @@ test "standard gates preserve amplitudes including U and global phase" {
     #|cp(-0.2) q[0],q[1];
     #|cswap q[0],q[1],q[2];
     #|gphase(0.25);
-  let circuit = @qasm3.loads(source)
+  check_amplitudes(@qasm3.loads(source))
+}
+
+///|
+fn check_amplitudes(circuit : @circuit.Circuit[@circuit.Qubit]) -> Unit raise {
   let restored = @qasm3.loads(@qasm3.serialize(circuit))
   let simulator = @simulator.StateVectorSimulator::new()
   let before = simulator.simulate(circuit).state.statevector().amplitudes()
@@ -87,4 +91,67 @@ test "export preserves names or reports conflicts and unsupported operations" {
   let branch = @qasm3.loads("bit flag; qubit q; if (flag) reset q;")
   let unsupported = Ok(@qasm3.serialize(branch)) catch { e => Err(e) }
   assert_true(unsupported is Err(@qasm3.UnsupportedInstruction(index=0, ..)))
+}
+
+///|
+test "mixed controls preserve relative phases and inverse powers" {
+  let source =
+    #|OPENQASM 3.0;
+    #|include "stdgates.inc";
+    #|qubit[3] q;
+    #|h q;
+    #|negctrl @ ctrl @ inv @ sx q[2], q[0], q[1];
+    #|ctrl @ pow(-2) @ U(0.7,0.1,-0.3) q[0],q[1];
+    #|negctrl @ U(0,0.4,0.5) q[2],q[0];
+    #|ctrl @ negctrl @ gphase(0.4) q[1],q[2];
+  let circuit = @qasm3.loads(source)
+  let text = @qasm3.serialize(circuit)
+  assert_true(text.contains("negctrl @ ctrl @ inv @ sx q[2], q[0], q[1];"))
+  check_amplitudes(circuit)
+  let controlled = @qasm3.loads(
+    "include \"stdgates.inc\"; qubit[2] q; ctrl @ x q[0],q[1];",
+  )
+  check_amplitudes(controlled)
+}
+
+///|
+test "standard gate decompositions preserve amplitudes under nested controls" {
+  let gates : Array[@gate.StandardGate] = [
+    SXdg,
+    R(0.8, -0.5),
+    U(0.63, 0.2, -0.8),
+    CS,
+    CSdg,
+    CSX,
+    CSXdg,
+    CCZ,
+    ISwap,
+    ISwapDg,
+    DCX,
+    DCXdg,
+    ECR,
+    RXX(0.4),
+    RYY(-0.7),
+    RZZ(0.9),
+    RZX(0.3),
+  ]
+  let source =
+    #|include "stdgates.inc";
+    #|qubit[5] q;
+    #|h q;
+    #|ry(0.7) q[2];
+    #|rz(-0.3) q[3];
+  for gate in gates {
+    let circuit = @qasm3.loads(source)
+    let op = @gate.Gate::standard(gate)
+      .controlled()
+      .controlled(control_values=[0U])
+    circuit.append(
+      @circuit.Instruction::new(
+        Gate(op),
+        circuit.qids()[:op.arity()].to_owned(),
+      ),
+    )
+    check_amplitudes(circuit)
+  }
 }
