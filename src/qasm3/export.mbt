@@ -22,7 +22,8 @@ pub fn[Q : @circuit.Qid] serialize(
   let names = Map::from_iter(
     @builder.builtin_gates.iter().map(entry => (entry.0, ())),
   )
-  if circuit.instructions().any(i => i.gate() is Some(g) && needs_stdgates(g)) {
+  let keys = Map([])
+  if scan_instructions(circuit.instructions(), keys) {
     lines.push("include \"stdgates.inc\";")
     for (name, _) in @builder.standard_gates {
       names[name] = ()
@@ -33,12 +34,17 @@ pub fn[Q : @circuit.Qid] serialize(
   for name in quantum.concat(classical) {
     reserve_name(name, names)
   }
+  // A generated scalar must not take the name of a measurement key.
+  let reserved = if keys.is_empty() { names } else { names.copy() }
+  for key in keys.keys() {
+    reserved[key] = ()
+  }
   let qlabels = declare_wires(
     "qubit",
     "q",
     qubits,
     circuit.qregs(),
-    names,
+    reserved,
     lines,
   )
   let clabels = declare_wires(
@@ -46,14 +52,10 @@ pub fn[Q : @circuit.Qid] serialize(
     "c",
     circuit.clbits(),
     circuit.cregs(),
-    names,
+    reserved,
     lines,
   )
-  for index, instruction in circuit.instructions() {
-    let wires = instruction.qubits().map(q => qlabels[q])
-    let bits = instruction.clbits().map(c => clabels[c])
-    write_instruction(instruction.operation(), wires, bits, index, lines)
-  }
+  write_body(circuit, qlabels, clabels, keys, names, lines)
   if phase != 0 {
     lines.push("gphase(" + angle_literal(phase) + ");")
   }
@@ -120,6 +122,252 @@ fn[I : Eq + Hash] declare_wires(
 }
 
 ///|
+/// Check both arms before choosing the include and declaring measurement keys.
+fn[Q] scan_instructions(
+  instructions : Iter[@circuit.Instruction[Q]],
+  keys : Map[String, ReadOnlyArray[String]],
+) -> Bool {
+  let mut standard = false
+  fn scan(op : @circuit.Operation[Q]) -> Unit {
+    match op {
+      ControlFlow(IfElse(branch)) => {
+        collect_keys(branch.condition(), keys)
+        for child in branch.on_true().concat(branch.on_false()) {
+          scan(child.operation())
+        }
+      }
+      ControlFlow(Guarded(condition, inner)) => {
+        collect_keys(condition, keys)
+        scan(inner)
+      }
+      Gate(g) => standard = standard || needs_stdgates(g)
+      _ => ()
+    }
+  }
+  for inst in instructions {
+    scan(inst.operation())
+  }
+  standard
+}
+
+///|
+/// Find measurements that need classical storage for a later key predicate.
+fn collect_keys(
+  condition : &@circuit.Condition,
+  keys : Map[String, ReadOnlyArray[String]],
+) -> Unit {
+  guard condition.expression() is Some(Measurement(predicate)) else { return }
+  match predicate {
+    Nonzero(key) => keys[key] = []
+    And(l, r) | Or(l, r) => {
+      collect_keys(l, keys)
+      collect_keys(r, keys)
+    }
+    Not(inner) => collect_keys(inner, keys)
+  }
+}
+
+///|
+fn condition_text(
+  condition : &@circuit.Condition,
+  labels : Map[@circuit.ClbitId, String],
+  registers : Map[String, ReadOnlyArray[@circuit.ClbitId]],
+  keys : Map[String, ReadOnlyArray[String]],
+  measured : @hashmap.HashMap[String, String],
+  index : Int32,
+) -> String raise ExportError {
+  fn render(c : &@circuit.Condition) -> String raise ExportError {
+    match c.expression() {
+      Some(Bit(id, expected)) => {
+        guard labels.get(id) is Some(name) else {
+          raise UnsupportedInstruction(index~, message="unknown classical bit")
+        }
+        if expected is Some(value) {
+          guard value >= 0 else {
+            raise UnsupportedInstruction(
+              index~,
+              message="negative comparison value",
+            )
+          }
+          "\{name} == \{value}"
+        } else {
+          name
+        }
+      }
+      Some(Register(name, bits, expected)) => {
+        guard registers.get(name) == Some(bits) else {
+          raise UnsupportedInstruction(
+            index~,
+            message="unknown classical register '\{name}'",
+          )
+        }
+        if expected is Some(value) {
+          guard value >= 0N else {
+            raise UnsupportedInstruction(
+              index~,
+              message="negative comparison value",
+            )
+          }
+          "\{name} == \{value}"
+        } else {
+          name
+        }
+      }
+      Some(Measurement(predicate)) =>
+        match predicate {
+          Nonzero(key) => {
+            guard keys.get(key) is Some(bits) &&
+              !bits.is_empty() &&
+              bits.iter().all(bit => measured.get(bit) == Some(key)) else {
+              raise UnsupportedInstruction(
+                index~,
+                message="missing measurement '\{key}'",
+              )
+            }
+            if bits.length() == 1 {
+              bits[0]
+            } else {
+              "(" + bits.iter().join(" || ") + ")"
+            }
+          }
+          Not(inner) => "!(" + render(inner) + ")"
+          And(l, r) => "(" + render(l) + " && " + render(r) + ")"
+          Or(l, r) => "(" + render(l) + " || " + render(r) + ")"
+        }
+      None =>
+        raise UnsupportedInstruction(index~, message="unsupported condition")
+    }
+  }
+  render(condition)
+}
+
+///|
+/// Give a named measurement a destination only when a condition reads it.
+fn measurement_targets(
+  key : String,
+  width : Int32,
+  bits : ReadOnlyArray[String],
+  previous : ReadOnlyArray[String],
+  names : Map[String, Unit],
+  declarations : Array[String],
+  index : Int32,
+) -> ReadOnlyArray[String] raise ExportError {
+  if !previous.is_empty() {
+    let first = if width == 1 { key } else { "\{key}[0]" }
+    guard previous.length() == width &&
+      (previous == bits || (bits.is_empty() && previous[0] == first)) else {
+      raise UnsupportedInstruction(
+        index~,
+        message="inconsistent destinations for '\{key}'",
+      )
+    }
+    return previous
+  }
+  if !bits.is_empty() {
+    return bits
+  }
+  reserve_name(key, names)
+  if width == 1 {
+    declarations.push("bit \{key};")
+    return [key]
+  }
+  declarations.push("bit[\{width}] \{key};")
+  ReadOnlyArray::makei(width, i => "\{key}[\{i}]")
+}
+
+///|
+fn[Q : @circuit.Qid] write_body(
+  circuit : @circuit.Circuit[Q],
+  qlabels : Map[Q, String],
+  clabels : Map[@circuit.ClbitId, String],
+  keys : Map[String, ReadOnlyArray[String]],
+  names : Map[String, Unit],
+  declarations : Array[String],
+) -> Unit raise ExportError {
+  let registers = Map::from_iter(circuit.cregs().iter())
+  let lines = if keys.is_empty() { declarations } else { [] }
+  // A key is available after a branch only if both paths have written it.
+  let mut measured = @hashmap.empty()
+  fn start_if(
+    condition : &@circuit.Condition,
+    index : Int32,
+    indent : String,
+  ) -> Unit raise ExportError {
+    let predicate = condition_text(
+      condition, clabels, registers, keys, measured, index,
+    )
+    lines.push(indent + "if (" + predicate + ") {")
+  }
+  fn write(
+    inst : @circuit.Instruction[Q],
+    op : @circuit.Operation[Q],
+    index : Int32,
+    indent : String,
+  ) -> Unit raise ExportError {
+    match op {
+      ControlFlow(IfElse(branch)) => {
+        start_if(branch.condition(), index, indent)
+        let before = measured
+        for child in branch.on_true() {
+          write(child, child.operation(), index, indent + "  ")
+        }
+        let after_true = measured
+        measured = before
+        if branch.on_false().next() is Some(_) {
+          lines.push(indent + "} else {")
+          for child in branch.on_false() {
+            write(child, child.operation(), index, indent + "  ")
+          }
+        }
+        measured = after_true.filter((bit, key) => {
+          measured.get(bit) == Some(key)
+        })
+        lines.push(indent + "}")
+      }
+      ControlFlow(Guarded(condition, inner)) => {
+        start_if(condition, index, indent)
+        write(inst, inner, index, indent + "  ")
+        lines.push(indent + "}")
+      }
+      _ => {
+        let wires = inst.qubits().map(q => qlabels[q])
+        let mut bits = inst.clbits().map(c => clabels[c])
+        if op is Measure(m) && keys.get(m.key()) is Some(previous) {
+          bits = measurement_targets(
+            m.key(),
+            wires.length(),
+            bits,
+            previous,
+            names,
+            declarations,
+            index,
+          )
+          keys[m.key()] = bits
+        }
+        if !keys.is_empty() && op is Measure(m) {
+          for bit in bits {
+            measured = measured.insert(bit, m.key())
+          }
+        }
+        let start = lines.length()
+        write_instruction(op, wires, bits, index, lines)
+        if !indent.is_empty() {
+          for i in start..<lines.length() {
+            lines[i] = indent + lines[i]
+          }
+        }
+      }
+    }
+  }
+  for index, inst in circuit.instructions() {
+    write(inst, inst.operation(), index, "")
+  }
+  if !keys.is_empty() {
+    declarations.push_iter(lines.iter())
+  }
+}
+
+///|
 fn[Q] write_instruction(
   op : @circuit.Operation[Q],
   wires : ReadOnlyArray[String],
@@ -150,6 +398,8 @@ fn[Q] write_instruction(
     Barrier => "barrier"
     Channel(channel) if is_reset(channel) => "reset"
     Gate(gate) => return write_gate(gate, wires, index, lines)
+    GlobalPhase(phase) if phase.gate() is Some(g) =>
+      return write_gate(g, wires, index, lines)
     _ =>
       raise UnsupportedInstruction(
         index~,

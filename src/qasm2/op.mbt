@@ -108,12 +108,9 @@ impl @circuit.Condition for RegisterEquals with fn name(self) {
 }
 
 ///|
-impl @circuit.Condition for RegisterEquals with fn register_equality(self) {
+impl @circuit.Condition for RegisterEquals with fn expression(self) {
   let r = self.register
-  Some({
-    name: r.name,
-    bits: ReadOnlyArray::makei(r.size, i => clbit(r.start + i)),
-    // The parser stores the comparison literal in base two.
-    value: try! @string.parse_bigint(self.expected, radix=2),
-  })
+  let bits = ReadOnlyArray::makei(r.size, i => clbit(r.start + i))
+  let value = try! @string.parse_bigint(self.expected, radix=2)
+  Some(Register(r.name, bits, Some(value)))
 }

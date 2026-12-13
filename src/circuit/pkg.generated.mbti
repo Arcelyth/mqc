@@ -79,6 +79,12 @@ pub fn ClbitId::to_string(Self) -> String
 pub impl Id for ClbitId
 pub impl Show for ClbitId
 
+pub(all) enum ConditionExpr {
+  Bit(ClbitId, Int32?)
+  Register(String, ReadOnlyArray[ClbitId], @bigint.BigInt?)
+  Measurement(MeasurementCondition)
+}
+
 pub(all) enum ControlFlow[Q] {
   Guarded(&Condition, Operation[Q])
   IfElse(IfElse[Q])
@@ -185,12 +191,6 @@ pub fn[I] RegisterData::iter(Self[I]) -> Iter[(String, ReadOnlyArray[I])]
 pub fn[I : Eq + Hash] RegisterData::merge(Self[I], Self[I]) -> Self[I]
 pub fn[I] RegisterData::new() -> Self[I]
 
-pub(all) struct RegisterEquality {
-  name : String
-  bits : ReadOnlyArray[ClbitId]
-  value : @bigint.BigInt
-}
-
 pub struct Registry[I] {
   // private fields
 }
@@ -227,7 +227,7 @@ pub using @parameter {trait Sweepable}
 pub(open) trait Condition {
   fn evaluate(Self, &MeasurementRecord) -> Bool raise CircuitError
   fn name(Self) -> String = _
-  fn register_equality(Self) -> RegisterEquality? = _
+  fn expression(Self) -> ConditionExpr? = _
 }
 
 pub(open) trait Id : Eq + Hash {

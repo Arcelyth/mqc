@@ -5,9 +5,11 @@
 pub(open) trait Condition {
   fn evaluate(Self, &MeasurementRecord) -> Bool raise CircuitError
   fn name(Self) -> String = _
-  /// Describe this predicate when it compares the current value of a whole
-  /// register. Missing bits must read as zero. Other predicates return None.
-  fn register_equality(Self) -> RegisterEquality? = _
+  /// Return a structural representation of the predicate when available.
+  ///
+  /// Returns `None` when the predicate cannot be represented by a
+  /// `ConditionExpr`.
+  fn expression(Self) -> ConditionExpr? = _
 }
 
 ///|
@@ -16,8 +18,21 @@ impl Condition with fn name(_) {
 }
 
 ///|
-impl Condition with fn register_equality(_) {
+impl Condition with fn expression(_) {
   None
+}
+
+///|
+/// A structural representation of a condition predicate.
+pub(all) enum ConditionExpr {
+  Bit(ClbitId, Int32?)
+  Register(String, ReadOnlyArray[ClbitId], @bigint.BigInt?)
+  Measurement(MeasurementCondition)
+}
+
+///|
+pub impl Condition for MeasurementCondition with fn expression(self) {
+  Some(Measurement(self))
 }
 
 ///|
@@ -62,16 +77,6 @@ impl Condition for ChainedCondition with fn evaluate(self, record) {
     enabled = enabled && passes
   }
   enabled
-}
-
-///|
-/// A comparison against all bits of a classical register. Index zero is the
-/// least significant bit. Each bit reads its latest measurement under the
-/// indexed register name, such as `flag[0]`.
-pub(all) struct RegisterEquality {
-  name : String
-  bits : ReadOnlyArray[ClbitId]
-  value : @bigint.BigInt
 }
 
 ///|

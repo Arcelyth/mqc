@@ -3,6 +3,7 @@ import {
   "Arcelyth/mqc/gate",
   "Arcelyth/mqc/maths",
   "Arcelyth/mqc/qinfo",
+  "moonbitlang/core/bigint",
   "moonbitlang/core/debug",
   "moonbitlang/core/math",
   "moonbitlang/core/string",

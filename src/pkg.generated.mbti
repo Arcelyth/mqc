@@ -84,6 +84,8 @@ pub using @circuit {type ClbitId}
 
 pub using @maths {type Complex}
 
+pub using @circuit {type ConditionExpr}
+
 pub using @circuit {type ControlFlow}
 
 pub using @states {type DensityMatrix}
@@ -127,8 +129,6 @@ pub using @circuit {type QuditId as Qudit}
 pub using @circuit {type QuditId}
 
 pub using @circuit {type RegisterData}
-
-pub using @circuit {type RegisterEquality}
 
 pub using @result {type ResultData}
 

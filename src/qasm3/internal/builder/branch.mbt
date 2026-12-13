@@ -25,3 +25,19 @@ pub impl @circuit.Condition for BitTest with fn evaluate(self, record) {
   }
   self.expected is Some(_) && expected == 0
 }
+
+///|
+pub impl @circuit.Condition for BitTest with fn expression(self) {
+  let bits = self.bits
+  if bits.index is Some(_) {
+    return Some(Bit(clbit_id(bits.wire(0)), self.expected))
+  }
+  let ids = ReadOnlyArray::makei(bits.width(), i => clbit_id(bits.wire(i)))
+  Some(
+    Register(
+      bits.register.name,
+      ids,
+      self.expected.map(@bigint.BigInt::from_int),
+    ),
+  )
+}

@@ -88,7 +88,12 @@ test "export preserves names or reports conflicts and unsupported operations" {
   )
   let conflict = Ok(@qasm3.serialize(circuit)) catch { e => Err(e) }
   assert_true(conflict is Err(@qasm3.UnsupportedCircuit(..)))
-  let branch = @qasm3.loads("bit flag; qubit q; if (flag) reset q;")
+  let branch = @qasm3.loads("qubit q;")
+  let flip = @circuit.Instruction::new(
+    Gate(@gate.Gate::standard(X)),
+    branch.qids(),
+  )
+  branch.append(flip.when(@circuit.MeasurementCondition::Nonzero("missing")))
   let unsupported = Ok(@qasm3.serialize(branch)) catch { e => Err(e) }
   assert_true(unsupported is Err(@qasm3.UnsupportedInstruction(index=0, ..)))
 }
@@ -154,4 +159,63 @@ test "standard gate decompositions preserve amplitudes under nested controls" {
     )
     check_amplitudes(circuit)
   }
+}
+
+///|
+test "nested branches select once and use the exported bit names" {
+  let source =
+    #|include "stdgates.inc";
+    #|qubit[2] q;
+    #|bit flag;
+    #|bit[2] c;
+    #|if (!flag && (c == 0 || c[1])) {
+    #|  x q;
+    #|  flag = measure q[0];
+    #|  if (flag != 0) { barrier q; c = measure q; }
+    #|  reset q[0];
+    #|} else { x q[0]; }
+    #|if (c[0] == 0) { reset q; } else { gphase(0.2); x q[0]; }
+    #|c = measure q;
+  let original = @qasm3.loads(source)
+  let text = @qasm3.serialize(original)
+  let restored = @qasm3.loads(text)
+  let sim = @simulator.StateVectorSimulator::new()
+  assert_eq(
+    sim.run(restored).records.to_array(),
+    sim.run(original).records.to_array(),
+  )
+  assert_eq(sim.run(restored).records_for("c[0]"), [[[1], [1]]])
+  check_amplitudes(original)
+}
+
+///|
+test "guarded gates read the latest value of a named measurement" {
+  let q = @circuit.QubitId(0U)
+  let flip = @circuit.Instruction::new(Gate(@gate.Gate::standard(X)), [q])
+  let m = @circuit.measure([q], key="flag")
+  let guarded = flip.when(@circuit.MeasurementCondition::Nonzero("flag"))
+  let circuit = @circuit.Circuit::from_op([m, guarded, flip, m, guarded, m])
+  let restored = @qasm3.loads(@qasm3.serialize(circuit))
+  let sim = @simulator.StateVectorSimulator::new()
+  assert_eq(sim.run(restored).records.to_array(), [0, 1, 0])
+}
+
+///|
+test "a named measurement must be available on both paths" {
+  let q = @circuit.QubitId(0U)
+  let circuit = @circuit.Circuit::from_op([@circuit.measure([q], key="first")])
+  let body = @circuit.Circuit::from_op([@circuit.measure([q], key="second")])
+  let first = @circuit.MeasurementCondition::Nonzero("first")
+  let second = @circuit.MeasurementCondition::Nonzero("second")
+  let guarded = @circuit.Instruction::new(Gate(@gate.Gate::standard(X)), [q]).when(
+    second,
+  )
+  circuit.if_else(first, body, @circuit.Circuit::new([]))
+  let missing = circuit.copy()
+  missing.append(guarded)
+  let result = Ok(@qasm3.serialize(missing)) catch { e => Err(e) }
+  assert_true(result is Err(@qasm3.UnsupportedInstruction(index=2, ..)))
+  circuit.if_else(first, body, body)
+  circuit.append(guarded)
+  check_amplitudes(circuit)
 }

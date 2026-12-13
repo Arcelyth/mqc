@@ -213,15 +213,15 @@ fn condition_prefix(
   cregs : Map[String, ReadOnlyArray[@circuit.ClbitId]],
   index : Int32,
 ) -> String raise ExportError {
-  guard condition.register_equality() is Some(eq) &&
-    eq.value >= 0N &&
-    cregs.get(eq.name) == Some(eq.bits) else {
+  guard condition.expression() is Some(Register(name, bits, Some(value))) &&
+    value >= 0N &&
+    cregs.get(name) == Some(bits) else {
     raise UnsupportedInstruction(
       index~,
       message="condition must compare a declared classical register with a nonnegative integer",
     )
   }
-  "if (" + eq.name + " == " + eq.value.to_string() + ") "
+  "if (\{name} == \{value}) "
 }
 
 ///|
