@@ -4,6 +4,7 @@ package "Arcelyth/mqc/qasm3"
 import {
   "Arcelyth/mqc/circuit",
   "Arcelyth/mqc/qasm3/internal/builder",
+  "moonbitlang/core/debug",
 }
 
 // Values
@@ -13,9 +14,17 @@ pub fn loads(String, max_wires? : Int32, max_instructions? : Int32) -> @circuit.
 
 pub fn parse(String) -> Program raise ParseError
 
+pub fn[Q : @circuit.Qid] serialize(@circuit.Circuit[Q]) -> String raise ExportError
+
 // Errors
 pub(all) suberror CircuitImportError {
   InvalidProgram(Diagnostic)
+}
+
+#derive(@debug.Debug)
+pub(all) suberror ExportError {
+  UnsupportedCircuit(message~ : String)
+  UnsupportedInstruction(index~ : Int32, message~ : String)
 }
 
 pub(all) suberror LexError {

@@ -15,17 +15,18 @@ test "loads preserves declared wire order and measurement destinations" {
   assert_eq(circuit.qids().map(q => q.id()), [0U, 1U, 2U])
   assert_eq(circuit.clbits().map(c => c.id()), [0U, 1U, 2U])
   assert_eq(instructions.map(op => op.operation().name()), [
-    "h", "cx", "Measure", "Measure",
+    "h", "cx", "barrier", "Measure", "Measure",
   ])
   assert_eq(instructions.map(op => op.targets().map(q => q.id())), [
     [1U],
+    [1U, 2U],
     [1U, 2U],
     [1U],
     [2U],
   ])
   assert_eq(
     instructions.map(op => op.clbits().iter().map(c => c.id()).collect()),
-    [[], [], [1U], [2U]],
+    [[], [], [], [1U], [2U]],
   )
 }
 

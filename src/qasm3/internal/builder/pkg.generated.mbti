@@ -51,9 +51,9 @@ pub(all) struct BitTest {
 }
 pub impl @circuit.Condition for BitTest
 
-pub(all) struct BodyCall {
-  call : ResolvedCall
-  operands : Array[Int32]
+pub(all) enum BodyCall {
+  Apply(ResolvedCall, Array[Int32])
+  Barrier(Array[Int32], SourceRange)
 }
 
 type Budget
@@ -102,7 +102,9 @@ pub(all) enum NumericExpr {
 pub fn NumericExpr::eval(Self, Array[Double]) -> NumberValue raise BuildError
 
 pub(all) enum Primitive {
+  Barrier
   Unitary(@gate.Gate)
+  PhasedU(@gate.StandardGate, Double)
   Phase(Double)
 }
 

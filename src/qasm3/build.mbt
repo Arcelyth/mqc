@@ -76,9 +76,13 @@ fn Builder::build(
   }
   // Build circuit.
   try {
+    let qubits = Array::makei(b.nq, @builder.qubit_id)
+    let clbits = Array::makei(b.nc, @builder.clbit_id)
     let circuit = @circuit.Circuit::new(
-      Array::makei(b.nq, @builder.qubit_id),
-      clbits=Array::makei(b.nc, @builder.clbit_id),
+      qubits,
+      clbits~,
+      qregs=b.registers(Quantum, qubits),
+      cregs=b.registers(Classical, clbits),
     )
     circuit.extend_ops(b.ops)
     circuit.set_global_phase(@circuit.ParamExpr::constant(b.phase))
@@ -86,6 +90,24 @@ fn Builder::build(
   } catch {
     e => raise program.span.build_error(@debug.to_string(e))
   }
+}
+
+///|
+fn[I] Builder::registers(
+  self : Builder,
+  kind : WireKind,
+  wires : Array[I],
+) -> @circuit.RegisterData[I] {
+  let mut data = @circuit.RegisterData::new()
+  for _, binding in self.symbols {
+    if binding is Wires(r) && r.kind == kind && !r.scalar {
+      data = data.add(
+        r.name,
+        ReadOnlyArray::from_array(wires[r.base:r.base + r.size]),
+      )
+    }
+  }
+  data
 }
 
 ///|
@@ -149,10 +171,24 @@ fn Builder::operation(
     Measure(source, target) =>
       b.measure(source, target.map(t => b.select(t.value, Classical)))
     Reset(source) => b.reset(source)
-    Barrier(operands) =>
-      for operand in operands {
-        ignore(b.operand(operand))
+    Barrier(operands) => {
+      let wires = Map([])
+      if operands.is_empty() {
+        for i in 0..<b.nq {
+          wires[@builder.qubit_id(i)] = ()
+        }
       }
+      for operand in operands {
+        let selected = b.operand(operand)
+        for lane in 0..<selected.width() {
+          wires[@builder.qubit_id(selected.wire(lane))] = ()
+        }
+      }
+      if !wires.is_empty() {
+        b.budget.reserve(1, stmt.span.source_range())
+        b.emit(Barrier, wires.keys().collect(), stmt.span)
+      }
+    }
     GateCall(call) => b.apply(call)
     Scope(stmts) =>
       for child in stmts {
@@ -522,12 +558,22 @@ fn Builder::define_gate(
         let call = b.resolve_call(app, formals)
         let operands = app.operands.map(o => local_operand(o, formals))
         @builder.distinct(operands, call.span)
-        body.push({ call, operands, })
+        body.push(Apply(call, operands))
       }
-      Barrier(operands) =>
-        for o in operands {
-          ignore(local_operand(o, formals))
+      Barrier(operands) => {
+        let wires = Map([])
+        if operands.is_empty() {
+          for i in 0..<def.qubits.length() {
+            wires[i] = ()
+          }
         }
+        for o in operands {
+          wires[local_operand(o, formals)] = ()
+        }
+        if !wires.is_empty() {
+          body.push(Barrier(wires.keys().collect(), stmt.span.source_range()))
+        }
+      }
       _ =>
         raise stmt.span.build_error(
           "expected a gate call or barrier in a gate body",
@@ -567,15 +613,27 @@ fn Builder::emit_step(
   ids : Array[Int32],
   span : Span,
 ) -> Unit raise BuildError {
-  match step.op {
-    Phase(p) => {
-      b.phase += p
-      guard b.phase.is_finite() else {
-        raise span.build_error("global phase overflow")
-      }
+  let op : @circuit.Operation[@circuit.Qubit] = match step.op {
+    Phase(p) => return b.add_phase(p, span)
+    PhasedU(g, p) => {
+      b.add_phase(p, span)
+      Gate(@gate.Gate::standard(g))
     }
-    Unitary(g) =>
-      b.emit(Gate(g), step.operands.map(i => @builder.qubit_id(ids[i])), span)
+    Barrier => Barrier
+    Unitary(g) => Gate(g)
+  }
+  b.emit(op, step.operands.map(i => @builder.qubit_id(ids[i])), span)
+}
+
+///|
+fn Builder::add_phase(
+  b : Builder,
+  angle : Double,
+  span : Span,
+) -> Unit raise BuildError {
+  b.phase += angle
+  guard b.phase.is_finite() else {
+    raise span.build_error("global phase overflow")
   }
 }
 

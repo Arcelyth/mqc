@@ -1,6 +1,8 @@
 ///|
 pub(all) enum Primitive {
+  Barrier
   Unitary(@gate.Gate)
+  PhasedU(@gate.StandardGate, Double)
   Phase(Double)
 }
 
@@ -36,22 +38,10 @@ fn rotation(
 }
 
 ///|
-/// MQC's U matrix uses cos and sin of half the first angle. Multiply by the
-/// phase required by the OpenQASM gate before applying any control modifiers.
-fn phased_u(
-  name : String,
-  t : Double,
-  p : Double,
-  l : Double,
-  phase : Double,
-) -> Primitive raise {
-  let gate = @gate.StandardGate::U(t, p, l)
-  if phase == 0 {
-    return Unitary(@gate.Gate::standard(gate))
-  }
-  let factor = @maths.Complex::exp_i(phase)
-  let data = gate.matrix().to_array().map(z => factor * z)
-  Unitary(@gate.Gate::unitary(name, [2U], data))
+/// Keep the angles available for export. Only a controlled U needs its phase
+/// in the target matrix, since the phase is then relative to the control.
+fn phased_u(t : Double, p : Double, l : Double, phase : Double) -> Primitive {
+  PhasedU(U(t, p, l), phase)
 }
 
 ///|
@@ -62,7 +52,7 @@ pub let builtin_gates : Array[(String, CircuitGate)] = [
     {
       params: 3,
       qubits: 1,
-      body: Native(a => phased_u("U", a[0], a[1], a[2], a[0] / 2)),
+      body: Native(a => phased_u(a[0], a[1], a[2], a[0] / 2)),
     },
   ),
   ("gphase", { params: 1, qubits: 0, body: Native(a => Phase(a[0])), }),
@@ -115,9 +105,7 @@ pub let standard_gates : Array[(String, CircuitGate)] = [
     {
       params: 2,
       qubits: 1,
-      body: Native(a => {
-        phased_u("u2", @math.PI / 2, a[0], a[1], -a[0] / 2 - a[1] / 2)
-      }),
+      body: Native(a => phased_u(@math.PI / 2, a[0], a[1], -a[0] / 2 - a[1] / 2)),
     },
   ),
   (
@@ -125,7 +113,7 @@ pub let standard_gates : Array[(String, CircuitGate)] = [
     {
       params: 3,
       qubits: 1,
-      body: Native(a => phased_u("u3", a[0], a[1], a[2], -a[1] / 2 - a[2] / 2)),
+      body: Native(a => phased_u(a[0], a[1], a[2], -a[1] / 2 - a[2] / 2)),
     },
   ),
 ]

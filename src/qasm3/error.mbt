@@ -13,3 +13,10 @@ pub(all) suberror ParseError {
 pub(all) suberror CircuitImportError {
   InvalidProgram(Diagnostic)
 }
+
+///|
+#derive(@debug.Debug)
+pub(all) suberror ExportError {
+  UnsupportedCircuit(message~ : String)
+  UnsupportedInstruction(index~ : Int32, message~ : String)
+}

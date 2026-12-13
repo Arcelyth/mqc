@@ -14,9 +14,9 @@ pub(all) struct ResolvedCall {
 }
 
 ///|
-pub(all) struct BodyCall {
-  call : ResolvedCall
-  operands : Array[Int32]
+pub(all) enum BodyCall {
+  Apply(ResolvedCall, Array[Int32])
+  Barrier(Array[Int32], SourceRange)
 }
 
 ///|
@@ -120,7 +120,18 @@ fn GateExpansion::expand_body(
 ) -> Unit raise BuildError {
   for i in 0..<body.length() {
     let child = body[if targets.inverse { body.length() - i - 1 } else { i }]
-    plan.expand(child.call, args, targets.child(child.operands), depth)
+    match child {
+      Apply(call, operands) =>
+        plan.expand(call, args, targets.child(operands), depth)
+      Barrier(operands, span) => {
+        plan.reserve(1, span)
+        let offset = targets.controls.length()
+        plan.steps.push({
+          op: Barrier,
+          operands: operands.map(i => targets.wires[offset + i]),
+        })
+      }
+    }
   }
 }
 
@@ -131,6 +142,17 @@ fn Primitive::modified(
   inverse : Bool,
 ) -> Primitive raise {
   let gate = match self {
+    Barrier => return Barrier
+    PhasedU(g, phase) => {
+      let gate = if inverse { g.inverse() } else { g }
+      let angle = if inverse { -phase } else { phase }
+      if controls.is_empty() {
+        return PhasedU(gate, angle)
+      }
+      let factor = @maths.Complex::exp_i(angle)
+      let data = gate.matrix().to_array().map(z => factor * z)
+      @gate.Gate::unitary("U", [2U], data)
+    }
     Phase(theta) => {
       let angle = if inverse { -theta } else { theta }
       if controls.is_empty() {
