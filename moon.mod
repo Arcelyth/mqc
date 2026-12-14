@@ -1,6 +1,6 @@
 name = "Arcelyth/mqc"
 
-version = "0.2.1"
+version = "0.2.3"
 
 readme = "README.mbt.md"
 
@@ -14,6 +14,8 @@ keywords = [
   "quantum-simulation",
   "state-vector",
   "quantum-computing",
+  "qasm2",
+  "qasm3",
 ]
 
 preferred_target = "wasm"
