@@ -4,6 +4,52 @@ This file records notable changes to MQC.
 
 ## [Unreleased]
 
+### Added
+
+- Parse OpenQASM 3.0 and 3.1 with `@qasm3.parse`. Build a circuit from the
+  syntax tree with `Program::to_circuit` or directly from source with
+  `@qasm3.loads`. The importer expands user-defined gates and register calls.
+- Export circuits as OpenQASM 3.0 with `@qasm3.serialize`. Import and export
+  support symbolic angles, global phases, gate modifiers, measurements,
+  reset, barriers, nested branches, and `for` and `while` loops.
+- Use symbolic expressions as angles in `rx`, `ry`, and `rz`. Inspect
+  expressions through `ParamExpr` and `ParamOp`.
+- Run parameter sweeps with `run_sweep` and `simulate_sweep` on both
+  simulators. Each binding produces its own result or error.
+- Track named quantum and classical registers with `RegisterData`,
+  `Circuit::qregs`, and `Circuit::cregs`. Inspect conditions on bits,
+  registers, and measurement results with `ConditionExpr`.
+- Use `Circuit::for_each` for loops with a different body per iteration.
+  Both simulators support `break` and `continue` in nested loops.
+- Preserve named registers, barriers, and opaque gate calls when reading
+  and writing OpenQASM 2.0. Simulators skip barriers and report an error
+  if execution reaches an opaque gate.
+
+### Changed
+
+- `Circuit::bind` accepts a single parameter-value pair, an array of pairs,
+  or a map through `ParameterBindings`.
+- `StandardGate::matrix` and `Kernel::from_gate` can now raise `GateError`
+  for unbound or invalid angles.
+- Rename `@qasm2.SerializeError` to `@qasm2.ExportError`. The exporter
+  reports invalid or conflicting user-defined names without renaming them.
+
+### Fixed
+
+- Round-trip OpenQASM 2.0 conditional gates across whole registers,
+  including custom gates that contain barriers.
+- Evaluate a conditional register measurement once, even when it writes
+  to the register being tested. Separate conditional measurements still
+  evaluate their conditions independently.
+- Preserve parameter and register names when exporting symbolic rotations
+  would otherwise introduce a name conflict with `stdgates.inc`.
+  without exceeding the parser's nesting limit.
+
+### Removed
+
+- Remove the public `@qasm2.Parser` type. Use `@qasm2.loads` to parse a
+  circuit with optional include resolution and expansion limits.
+
 ## [0.2.1] - 2026-11-30
 
 ### Added
