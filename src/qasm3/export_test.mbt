@@ -271,3 +271,63 @@ test "while loops use standard syntax and local simulation limits" {
   let result = Ok(sim.run(bounded)) catch { e => Err(e) }
   assert_true(result is Err(@simulator.StateError::IterationLimit(1024)))
 }
+
+///|
+test "indexed loop jumps skip measurements and preserve the next iteration" {
+  let source =
+    #|include "stdgates.inc";
+    #|qubit[3] q;
+    #|bit[3] c;
+    #|for int i in [0:2] {
+    #|  x q[i];
+    #|  if (i == 0) continue;
+    #|  c[i] = measure q[i];
+    #|  if (c[i]) { if (c[1]) break; }
+    #|}
+    #|c = measure q;
+  let circuit = @qasm3.loads(source)
+  let text = @qasm3.serialize(circuit)
+  assert_true(text.contains("break;") && text.contains("continue;"))
+  for c in [circuit, @qasm3.loads(text)] {
+    let expected = [-1, 1, -1, 1, 1, 0]
+    assert_eq(
+      @simulator.StateVectorSimulator::new().run(c).records.to_array(),
+      expected,
+    )
+    assert_eq(
+      @simulator.DensityMatrixSimulator::new().run(c).records.to_array(),
+      expected,
+    )
+  }
+}
+
+///|
+test "while jumps target the nearest loop and retest its condition" {
+  let source =
+    #|include "stdgates.inc";
+    #|qubit q;
+    #|bit flag;
+    #|for int i in [0:1] {
+    #|  reset q;
+    #|  flag = measure q;
+    #|  while (!flag) {
+    #|    x q;
+    #|    flag = measure q;
+    #|    if (flag) continue;
+    #|    x q;
+    #|  }
+    #|  while (flag) { if (flag) break; reset q; }
+    #|  flag = measure q;
+    #|}
+  let text = @qasm3.serialize(@qasm3.loads(source))
+  let circuit = @qasm3.loads(text)
+  let expected = [[[0], [1], [1], [0], [1], [1]]]
+  assert_eq(
+    @simulator.StateVectorSimulator::new().run(circuit).records_for("c0"),
+    expected,
+  )
+  assert_eq(
+    @simulator.DensityMatrixSimulator::new().run(circuit).records_for("c0"),
+    expected,
+  )
+}

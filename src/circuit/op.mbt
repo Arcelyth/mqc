@@ -1,4 +1,3 @@
-
 ///|
 /// The operation stored in an instruction. The instruction carries its operands.
 pub(all) enum Operation[Q] {

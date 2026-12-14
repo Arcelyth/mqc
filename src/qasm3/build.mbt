@@ -35,7 +35,8 @@ pub(all) enum Binding {
 
 ///|
 priv struct Builder {
-  // Stores active loop variable.
+  in_loop : Bool
+  // Active loop variables.
   indices : Map[String, () -> Int32]
   symbols : Map[String, Binding]
   ops : Array[@circuit.Instruction[@circuit.Qubit]]
@@ -53,6 +54,7 @@ fn Builder::build(
   max_instructions~ : Int32 = 100_000,
 ) -> @circuit.Circuit[@circuit.Qubit] raise BuildError {
   let b : Builder = {
+    in_loop: false,
     indices: {},
     symbols: {},
     ops: [],
@@ -197,6 +199,18 @@ fn Builder::operation(
       for child in stmts {
         b.operation(child)
       }
+    Break | Continue => {
+      guard b.in_loop else {
+        raise stmt.span.build_error("loop jump outside a loop")
+      }
+      b.budget.reserve(1, stmt.span.source_range())
+      let jump : @circuit.ControlFlow[@circuit.Qubit] = if stmt.value is Break {
+        Break
+      } else {
+        Continue
+      }
+      b.emit(ControlFlow(jump), [], stmt.span)
+    }
     If(cond, yes, no) => b.branch(cond, yes, no)
     For(ty, name, domain, body) => b.for_loop(ty, name, domain, body)
     While(cond, body) => b.while_loop(cond, body)
@@ -638,6 +652,13 @@ fn Builder::add_phase(
   angle : Double,
   span : Span,
 ) -> Unit raise BuildError {
+  // A phase following a possible jump must stay at its original position.
+  if angle != 0 && b.in_loop && b.ops.iter().any(i => i.jumps()) {
+    let phase = try! @gate.Gate::diagonal("gphase", [], [
+      @maths.Complex::exp_i(angle),
+    ])
+    return b.emit(Gate(phase), [], span)
+  }
   b.phase += angle
   guard b.phase.is_finite() else {
     raise span.build_error("global phase overflow")
@@ -734,6 +755,28 @@ fn Builder::branch(
   yes : Spanned[Stmt],
   no : Spanned[Stmt]?,
 ) -> Unit raise BuildError {
+  // Integer loop indices are known when each iteration is built.
+  if cond.value is Binary(op, left, right) &&
+    left.value is Identifier(name) &&
+    b.indices.contains(name.to_owned()) {
+    let a = b.integer(left)
+    let z = b.integer(right)
+    let take = match op.value {
+      Equal => a == z
+      NotEqual => a != z
+      Less => a < z
+      Greater => a > z
+      LessEqual => a <= z
+      GreaterEqual => a >= z
+      _ => raise op.span.build_error("expected an integer comparison")
+    }
+    if take {
+      b.operation(yes)
+    } else if no is Some(other) {
+      b.operation(other)
+    }
+    return
+  }
   b.budget.reserve(1, cond.span.source_range())
   let condition = b.predicate(cond, 0)
   let on_true = b.block_body(Some(yes))
@@ -752,7 +795,8 @@ fn Builder::while_loop(
 ) -> Unit raise BuildError {
   b.budget.reserve(1, cond.span.source_range())
   let condition = b.predicate(cond, 0)
-  let circuit = b.block_body(Some(body))
+  let loop_builder = { ..b, in_loop: true, }
+  let circuit = loop_builder.block_body(Some(body))
   b.append_block(cond.span, c => {
     c.while_loop(condition, circuit, max_iterations=MAX_ITERATIONS)
   })
@@ -837,7 +881,7 @@ fn Builder::for_loop(
     current
   }
   defer b.indices.remove(key)
-  let first = { ..b, ops: [], phase: 0, }
+  let first = { ..b, in_loop: true, ops: [], phase: 0, }
   first.operation(body)
   if !used {
     let circuit = first.finish_block(body.span)
@@ -845,11 +889,21 @@ fn Builder::for_loop(
     return
   }
   b.budget.reserve(count, domain.span.source_range())
-  b.ops.push_iter(first.ops.iter())
-  b.add_phase(first.phase, body.span)
+  let iterations = [first]
   for i in 1..<count {
     current = value(i)
-    b.operation(body)
+    let iteration = { ..first, ops: [], phase: 0, }
+    iteration.operation(body)
+    iterations.push(iteration)
+  }
+  if iterations.iter().any(it => it.ops.iter().any(op => op.jumps())) {
+    let bodies = iterations.map(it => it.finish_block(body.span))
+    b.append_block(domain.span, c => c.for_each(bodies))
+  } else {
+    for it in iterations {
+      b.add_phase(it.phase, body.span)
+      b.ops.push_iter(it.ops.iter())
+    }
   }
 }
 

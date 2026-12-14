@@ -299,6 +299,7 @@ fn[Q : @circuit.Qid] write_body(
   // A key is available after a branch only if both paths have written it.
   let mut measured = @hashmap.empty()
   let mut counter = 0
+  let mut loop_depth = 0
   fn start_condition(
     keyword : String,
     condition : &@circuit.Condition,
@@ -336,6 +337,15 @@ fn[Q : @circuit.Qid] write_body(
         })
         lines.push(indent + "}")
       }
+      ControlFlow(Break | Continue) => {
+        guard loop_depth > 0 else {
+          raise UnsupportedInstruction(
+            index~,
+            message="loop jump outside a loop",
+          )
+        }
+        lines.push(indent + op.name() + ";")
+      }
       ControlFlow(ForLoop(block)) => {
         if block.count() == 0 {
           return
@@ -343,19 +353,50 @@ fn[Q : @circuit.Qid] write_body(
         while names.contains("i\{counter}") || keys.contains("i\{counter}") {
           counter += 1
         }
-        lines.push(indent + "for int i\{counter} in [0:\{block.count() - 1}] {")
+        let name = "i\{counter}"
         counter += 1
-        for child in block.body() {
-          write(child, child.operation(), index, indent + "  ")
+        lines.push(indent + "for int \{name} in [0:\{block.count() - 1}] {")
+        loop_depth += 1
+        // Select one expanded body in logarithmic time without moving
+        // break or continue outside the loop they target.
+        fn write_range(
+          lo : Int32,
+          hi : Int32,
+          pad : String,
+        ) -> Unit raise ExportError {
+          if hi - lo == 1 {
+            for child in block.iteration(lo) {
+              write(child, child.operation(), index, pad)
+            }
+            return
+          }
+          let mid = lo + (hi - lo) / 2
+          lines.push(pad + "if (\{name} < \{mid}) {")
+          write_range(lo, mid, pad + "  ")
+          lines.push(pad + "} else {")
+          write_range(mid, hi, pad + "  ")
+          lines.push(pad + "}")
         }
+        write_range(
+          0,
+          if block.is_uniform() {
+            1
+          } else {
+            block.count()
+          },
+          indent + "  ",
+        )
+        loop_depth -= 1
         lines.push(indent + "}")
       }
       ControlFlow(WhileLoop(block)) => {
         start_condition("while", block.condition(), index, indent)
+        loop_depth += 1
         let before = measured
         for child in block.body() {
           write(child, child.operation(), index, indent + "  ")
         }
+        loop_depth -= 1
         // The condition is read again after the body, which may replace a key.
         ignore(
           condition_text(

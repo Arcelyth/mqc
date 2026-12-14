@@ -146,3 +146,10 @@ test "nested loops resolve outer indices and keep independent bodies compact" {
     assert_eq(inst.targets(), [@circuit.QubitId(i.reinterpret_as_uint())])
   }
 }
+
+///|
+test "loop jumps require an enclosing loop" {
+  for source in ["break;", "bit c; if (c) continue;"] {
+    assert_true(load_error(source).message.contains("outside a loop"))
+  }
+}
