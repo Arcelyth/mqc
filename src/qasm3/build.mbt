@@ -42,7 +42,7 @@ priv struct Builder {
   ops : Array[@circuit.Instruction[@circuit.Qubit]]
   mut nq : Int32
   mut nc : Int32
-  mut phase : @circuit.ParamExpr
+  phases : Array[@circuit.ParamExpr]
   max_wires : Int32
   budget : @builder.Budget
 }
@@ -60,7 +60,7 @@ fn Builder::build(
     ops: [],
     nq: 0,
     nc: 0,
-    phase: @circuit.ParamExpr::constant(0),
+    phases: [],
     max_wires,
     budget: @builder.Budget::new(max_instructions),
   }
@@ -90,7 +90,7 @@ fn Builder::build(
       cregs=b.registers(Classical, clbits),
     )
     circuit.extend_ops(b.ops)
-    circuit.set_global_phase(b.phase)
+    circuit.set_global_phase(phase_sum(b.phases[:]))
     circuit
   } catch {
     e => raise program.span.build_error(@debug.to_string(e))
@@ -685,15 +685,24 @@ fn Builder::add_phase(
     }
     return
   }
-  b.phase = match (b.phase, angle) {
-    (Constant(0.0), _) => angle
-    (Constant(x), Constant(y)) => {
-      guard (x + y).is_finite() else {
-        raise span.build_error("global phase overflow")
-      }
-      @circuit.ParamExpr::constant(x + y)
+  let last = b.phases.length() - 1
+  if last >= 0 && b.phases[last] is Constant(x) && angle is Constant(y) {
+    guard (x + y).is_finite() else {
+      raise span.build_error("global phase overflow")
     }
-    _ => b.phase + angle
+    b.phases[last] = @circuit.ParamExpr::constant(x + y)
+  } else {
+    b.phases.push(angle)
+  }
+}
+
+///|
+/// Pair terms so a long sequence of phases has logarithmic expression depth.
+fn phase_sum(terms : ArrayView[@circuit.ParamExpr]) -> @circuit.ParamExpr {
+  match terms.length() {
+    0 => @circuit.ParamExpr::constant(0)
+    1 => terms[0]
+    n => phase_sum(terms[:n / 2]) + phase_sum(terms[n / 2:])
   }
 }
 
@@ -761,7 +770,7 @@ fn Builder::block_body(
   stmt : Spanned[Stmt]?,
 ) -> @circuit.Circuit[@circuit.Qubit] raise BuildError {
   guard stmt is Some(s) else { return try! @circuit.Circuit::new([]) }
-  let sub = { ..b, ops: [], phase: @circuit.ParamExpr::constant(0), }
+  let sub = { ..b, ops: [], phases: [], }
   sub.operation(s)
   sub.finish_block(s.span)
 }
@@ -773,7 +782,7 @@ fn Builder::finish_block(
 ) -> @circuit.Circuit[@circuit.Qubit] raise BuildError {
   try {
     let circuit = @circuit.Circuit::from_op(b.ops)
-    circuit.set_global_phase(b.phase)
+    circuit.set_global_phase(phase_sum(b.phases[:]))
     circuit
   } catch {
     e => raise span.build_error(@debug.to_string(e))
@@ -913,12 +922,7 @@ fn Builder::for_loop(
     current
   }
   defer b.indices.remove(key)
-  let first = {
-    ..b,
-    in_loop: true,
-    ops: [],
-    phase: @circuit.ParamExpr::constant(0),
-  }
+  let first = { ..b, in_loop: true, ops: [], phases: [], }
   first.operation(body)
   if !used {
     let circuit = first.finish_block(body.span)
@@ -929,11 +933,7 @@ fn Builder::for_loop(
   let iterations = [first]
   for i in 1..<count {
     current = value(i)
-    let iteration = {
-      ..first,
-      ops: [],
-      phase: @circuit.ParamExpr::constant(0),
-    }
+    let iteration = { ..first, ops: [], phases: [], }
     iteration.operation(body)
     iterations.push(iteration)
   }
@@ -942,7 +942,7 @@ fn Builder::for_loop(
     b.append_block(domain.span, c => c.for_each(bodies))
   } else {
     for it in iterations {
-      b.add_phase(it.phase, body.span)
+      b.add_phase(phase_sum(it.phases[:]), body.span)
       b.ops.push_iter(it.ops.iter())
     }
   }

@@ -15,21 +15,31 @@ pub fn[Q : @circuit.Qid] serialize(
   let names = Map::from_iter(
     @builder.builtin_gates.iter().map(entry => (entry.0, ())),
   )
-  let keys = Map([])
-  if scan_instructions(circuit.instructions(), keys) {
-    lines.push("include \"stdgates.inc\";")
-    for (name, _) in @builder.standard_gates {
-      names[name] = ()
-    }
-  }
-  for param in circuit.parameters() {
+  let params = circuit.parameters()
+  for param in params {
     reserve_name(param.name(), names)
-    lines.push("input float[64] \{param.name()};")
   }
   let quantum = circuit.qregs().iter().map(entry => entry.0)
   let classical = circuit.cregs().iter().map(entry => entry.0)
   for name in quantum.concat(classical) {
     reserve_name(name, names)
+  }
+  let keys = Map([])
+  let conflict = @builder.standard_gates
+    .iter()
+    .any(entry => names.contains(entry.0))
+  let stdgates = scan_instructions(circuit.instructions(), keys, conflict)
+  if stdgates {
+    lines.push("include \"stdgates.inc\";")
+    for (name, _) in @builder.standard_gates {
+      if names.contains(name) {
+        raise UnsupportedCircuit(message="'\{name}' is already declared")
+      }
+      names[name] = ()
+    }
+  }
+  for param in params {
+    lines.push("input float[64] \{param.name()};")
   }
   // A generated scalar must not take the name of a measurement key.
   let reserved = if keys.is_empty() { names } else { names.copy() }
@@ -52,7 +62,7 @@ pub fn[Q : @circuit.Qid] serialize(
     reserved,
     lines,
   )
-  write_body(circuit, qlabels, clabels, keys, names, lines)
+  write_body(circuit, qlabels, clabels, keys, names, lines, stdgates)
   let phase = circuit.global_phase()
   if phase.constant_value() != Some(0.0) {
     lines.push("gphase(" + angle_text(phase) + ");")
@@ -124,6 +134,7 @@ fn[I : Eq + Hash] declare_wires(
 fn[Q] scan_instructions(
   instructions : Iter[@circuit.Instruction[Q]],
   keys : Map[String, ReadOnlyArray[String]],
+  conflict : Bool,
 ) -> Bool {
   let mut standard = false
   fn scan(op : @circuit.Operation[Q]) -> Unit {
@@ -148,7 +159,7 @@ fn[Q] scan_instructions(
         collect_keys(condition, keys)
         scan(inner)
       }
-      Gate(g) => standard = standard || needs_stdgates(g)
+      Gate(g) => standard = standard || needs_stdgates(g, conflict)
       _ => ()
     }
   }
@@ -291,6 +302,7 @@ fn[Q : @circuit.Qid] write_body(
   keys : Map[String, ReadOnlyArray[String]],
   names : Map[String, Unit],
   declarations : Array[String],
+  stdgates : Bool,
 ) -> Unit raise ExportError {
   let registers = Map::from_iter(circuit.cregs().iter())
   let lines = if keys.is_empty() { declarations } else { [] }
@@ -435,7 +447,7 @@ fn[Q : @circuit.Qid] write_body(
           }
         }
         let start = lines.length()
-        write_instruction(op, wires, bits, index, lines)
+        write_instruction(op, wires, bits, index, lines, stdgates)
         if !indent.is_empty() {
           for i in start..<lines.length() {
             lines[i] = indent + lines[i]
@@ -459,6 +471,7 @@ fn[Q] write_instruction(
   bits : ReadOnlyArray[String],
   index : Int32,
   lines : Array[String],
+  stdgates : Bool,
 ) -> Unit raise ExportError {
   if op is Measure(_) {
     guard bits.is_empty() || bits.length() == wires.length() else {
@@ -482,7 +495,7 @@ fn[Q] write_instruction(
   let call = match op {
     Barrier => "barrier"
     Channel(channel) if is_reset(channel) => "reset"
-    Gate(gate) => return write_gate(gate, wires, index, lines)
+    Gate(gate) => return write_gate(gate, wires, index, lines, stdgates)
     GlobalPhase(phase) =>
       return lines.push("gphase(" + angle_text(phase.angle()) + ");")
     _ =>
@@ -507,9 +520,10 @@ fn is_reset(channel : @qinfo.Channel) -> Bool {
 }
 
 ///|
-fn needs_stdgates(gate : @gate.Gate) -> Bool {
+fn needs_stdgates(gate : @gate.Gate, conflict : Bool) -> Bool {
   match gate {
-    Controlled(target~, ..) => needs_stdgates(target)
+    Controlled(target~, ..) => needs_stdgates(target, conflict)
+    Standard(RX(_) | RY(_) | RZ(_)) => !conflict
     Standard(g) => !(g is (U(_, _, _) | R(_, _)))
     _ => false
   }
@@ -521,6 +535,7 @@ fn write_gate(
   wires : ReadOnlyArray[String],
   index : Int32,
   lines : Array[String],
+  stdgates : Bool,
 ) -> Unit raise ExportError {
   let mut target = gate
   let mut modifiers = ""
@@ -552,7 +567,7 @@ fn write_gate(
   }
   let args = wires[n:]
   match target {
-    Standard(g) => write_standard(g, args, index, emit)
+    Standard(g) => write_standard(g, args, index, emit, stdgates)
     Monomial(phases~, ..) if target.arity() == 0 =>
       emit("gphase(" + angle_literal(argument(phases[0])) + ")", "")
     Dense(matrix~, ..) if target.arity() == 1 => {
@@ -606,6 +621,7 @@ fn write_standard(
   wires : ArrayView[String],
   index : Int32,
   emit : (String, String) -> Unit,
+  stdgates : Bool,
 ) -> Unit raise ExportError {
   let args = wires.iter().join(", ")
   match gate {
@@ -639,7 +655,19 @@ fn write_standard(
           InvalidParameter(message) | NameConflict(message) =>
             raise UnsupportedInstruction(index~, message~)
         }
-      emit(gate.name() + "(" + angle_text(angle) + ")", args)
+      let text = angle_text(angle)
+      if stdgates {
+        emit(gate.name() + "(" + text + ")", args)
+      } else {
+        // Use the built-in U and apply its phase correction under the same controls.
+        let call = match gate {
+          RX(_) => "U(" + text + ", -pi/2, pi/2)"
+          RY(_) => "U(" + text + ", 0, 0)"
+          _ => "U(0, 0, " + text + ")"
+        }
+        emit(call, args)
+        emit("gphase(-(" + text + ") / 2.0)", "")
+      }
     }
     U(t, p, l) => write_u(t, p, l, 0, args, index, emit)
     R(t, p) =>
@@ -660,7 +688,7 @@ fn write_standard(
     RXX(t) | RYY(t) | RZZ(t) | RZX(t) =>
       write_pauli_rotation(gate, rotation_call("rz", [t], index), wires, emit)
     ECR => {
-      write_standard(RZX(@math.PI / 2), wires, index, emit)
+      write_standard(RZX(@math.PI / 2), wires, index, emit, stdgates)
       emit("x", wires[0])
     }
   }
