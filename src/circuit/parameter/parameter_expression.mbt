@@ -1,6 +1,6 @@
 ///|
 #derive(Eq, Debug)
-priv enum ParamOp {
+pub enum ParamOp {
   Plus
   Minus
   Times
@@ -9,7 +9,7 @@ priv enum ParamOp {
 
 ///|
 #derive(Eq, Debug)
-enum ParamExpr {
+pub enum ParamExpr {
   Constant(Double)
   Symbol(Parameter)
   Binary(ParamOp, ParamExpr, ParamExpr)

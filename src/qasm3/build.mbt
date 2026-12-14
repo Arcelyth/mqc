@@ -42,7 +42,7 @@ priv struct Builder {
   ops : Array[@circuit.Instruction[@circuit.Qubit]]
   mut nq : Int32
   mut nc : Int32
-  mut phase : Double
+  mut phase : @circuit.ParamExpr
   max_wires : Int32
   budget : @builder.Budget
 }
@@ -60,7 +60,7 @@ fn Builder::build(
     ops: [],
     nq: 0,
     nc: 0,
-    phase: 0,
+    phase: @circuit.ParamExpr::constant(0),
     max_wires,
     budget: @builder.Budget::new(max_instructions),
   }
@@ -90,7 +90,7 @@ fn Builder::build(
       cregs=b.registers(Classical, clbits),
     )
     circuit.extend_ops(b.ops)
-    circuit.set_global_phase(@circuit.ParamExpr::constant(b.phase))
+    circuit.set_global_phase(b.phase)
     circuit
   } catch {
     e => raise program.span.build_error(@debug.to_string(e))
@@ -152,6 +152,16 @@ fn Builder::statement(
         }
         b.measure(source, Some(target))
       }
+    }
+    Input(ty, name) => {
+      guard ty.value is (Float(width) | Angle(width)) else {
+        raise ty.span.build_error("expected a float or angle input")
+      }
+      if width is Some(w) && b.integer(w) <= 0 {
+        raise w.span.build_error("expected a positive input width")
+      }
+      let param = @circuit.Parameter::new(name.value.to_owned())
+      b.declare_symbol(name, Constant({ value: param.expr(), integer: false, }))
     }
     Constant(ty, name, init) => b.declare_constant(ty, name, init)
     GateDef(def) => b.define_gate(def)
@@ -359,10 +369,10 @@ fn Builder::integer(
   formals~ : Map[String, GateFormal] = {},
 ) -> Int32 raise BuildError {
   let n = b.numeric_expr(expr, formals, 0).eval([])
-  guard n.integer else {
+  guard n.integer && n.value is Constant(value) else {
     raise expr.span.build_error("expected a constant integer")
   }
-  n.value.to_int()
+  value.to_int()
 }
 
 ///|
@@ -404,11 +414,17 @@ fn Builder::numeric_expr(
           raise expr.span.build_error("qubit used as a numeric parameter")
         None =>
           if @builder.math_constant(name) is Some(value) {
-            Fixed({ value, integer: false, })
+            Fixed({
+              value: @circuit.ParamExpr::constant(value),
+              integer: false,
+            })
           } else if b.symbols.get(key) is Some(Constant(n)) {
             Fixed(n)
           } else if b.indices.get(key) is Some(index) {
-            Fixed({ value: index().to_double(), integer: true, })
+            Fixed({
+              value: @circuit.ParamExpr::constant(index().to_double()),
+              integer: true,
+            })
           } else {
             raise expr.span.build_error("unknown numeric parameter '\{key}'")
           }
@@ -451,9 +467,12 @@ fn Builder::declare_constant(
     raise init.span.build_error("expected a numeric constant")
   }
   let n = b.numeric_expr(expr, {}, 0).eval([])
+  guard n.value is Constant(number) else {
+    raise init.span.build_error("expected a constant value")
+  }
   let value = match ty.value {
     Int(None) if n.integer => n
-    UInt(None) if n.integer && n.value >= 0 => n
+    UInt(None) if n.integer && number >= 0 => n
     Float(None) => { ..n, integer: false, }
     _ =>
       raise ty.span.build_error(
@@ -528,6 +547,7 @@ fn Builder::resolve_call(
     )
   }
   {
+    name,
     gate,
     arguments: args.map(e => b.numeric_expr(e, formals, 0)),
     modifiers,
@@ -637,7 +657,7 @@ fn Builder::emit_step(
   let op : @circuit.Operation[@circuit.Qubit] = match step.op {
     Phase(p) => return b.add_phase(p, span)
     PhasedU(g, p) => {
-      b.add_phase(p, span)
+      b.add_phase(@circuit.ParamExpr::constant(p), span)
       Gate(@gate.Gate::standard(g))
     }
     Barrier => Barrier
@@ -649,19 +669,31 @@ fn Builder::emit_step(
 ///|
 fn Builder::add_phase(
   b : Builder,
-  angle : Double,
+  angle : @circuit.ParamExpr,
   span : Span,
 ) -> Unit raise BuildError {
-  // A phase following a possible jump must stay at its original position.
-  if angle != 0 && b.in_loop && b.ops.iter().any(i => i.jumps()) {
-    let phase = try! @gate.Gate::diagonal("gphase", [], [
-      @maths.Complex::exp_i(angle),
-    ])
-    return b.emit(Gate(phase), [], span)
+  if angle.constant_value() == Some(0.0) {
+    return
   }
-  b.phase += angle
-  guard b.phase.is_finite() else {
-    raise span.build_error("global phase overflow")
+  // A phase following a possible jump must stay at its original position.
+  if b.in_loop && b.ops.iter().any(i => i.jumps()) {
+    let phase = @circuit.GlobalPhase::instruction(angle) catch {
+      e => raise span.build_error(@debug.to_string(e))
+    }
+    if phase is Some(op) {
+      b.ops.push(op)
+    }
+    return
+  }
+  b.phase = match (b.phase, angle) {
+    (Constant(0.0), _) => angle
+    (Constant(x), Constant(y)) => {
+      guard (x + y).is_finite() else {
+        raise span.build_error("global phase overflow")
+      }
+      @circuit.ParamExpr::constant(x + y)
+    }
+    _ => b.phase + angle
   }
 }
 
@@ -729,7 +761,7 @@ fn Builder::block_body(
   stmt : Spanned[Stmt]?,
 ) -> @circuit.Circuit[@circuit.Qubit] raise BuildError {
   guard stmt is Some(s) else { return try! @circuit.Circuit::new([]) }
-  let sub = { ..b, ops: [], phase: 0, }
+  let sub = { ..b, ops: [], phase: @circuit.ParamExpr::constant(0), }
   sub.operation(s)
   sub.finish_block(s.span)
 }
@@ -741,7 +773,7 @@ fn Builder::finish_block(
 ) -> @circuit.Circuit[@circuit.Qubit] raise BuildError {
   try {
     let circuit = @circuit.Circuit::from_op(b.ops)
-    circuit.set_global_phase(@circuit.ParamExpr::constant(b.phase))
+    circuit.set_global_phase(b.phase)
     circuit
   } catch {
     e => raise span.build_error(@debug.to_string(e))
@@ -881,7 +913,12 @@ fn Builder::for_loop(
     current
   }
   defer b.indices.remove(key)
-  let first = { ..b, in_loop: true, ops: [], phase: 0, }
+  let first = {
+    ..b,
+    in_loop: true,
+    ops: [],
+    phase: @circuit.ParamExpr::constant(0),
+  }
   first.operation(body)
   if !used {
     let circuit = first.finish_block(body.span)
@@ -892,7 +929,11 @@ fn Builder::for_loop(
   let iterations = [first]
   for i in 1..<count {
     current = value(i)
-    let iteration = { ..first, ops: [], phase: 0, }
+    let iteration = {
+      ..first,
+      ops: [],
+      phase: @circuit.ParamExpr::constant(0),
+    }
     iteration.operation(body)
     iterations.push(iteration)
   }

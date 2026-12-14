@@ -153,3 +153,17 @@ test "loop jumps require an enclosing loop" {
     assert_true(load_error(source).message.contains("outside a loop"))
   }
 }
+
+///|
+test "symbolic inputs cannot set wire counts or divide by zero" {
+  assert_true(
+    load_error("input float n; qubit[n] q;").message.contains(
+      "constant integer",
+    ),
+  )
+  assert_true(
+    load_error("input float a; gphase(a / 0);").message.contains(
+      "division by zero",
+    ),
+  )
+}

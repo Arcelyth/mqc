@@ -18,7 +18,15 @@ fn GlobalPhase::new(angle : ParamExpr) -> GlobalPhase {
 }
 
 ///|
-fn[Q] GlobalPhase::instruction(angle : ParamExpr) -> Instruction[Q]? {
+/// Create a phase instruction when the angle is nonzero or symbolic.
+pub fn[Q] GlobalPhase::instruction(
+  angle : ParamExpr,
+) -> Instruction[Q]? raise ParameterError {
+  GlobalPhase::from_validated_angle(angle.assign(Map([])))
+}
+
+///|
+fn[Q] GlobalPhase::from_validated_angle(angle : ParamExpr) -> Instruction[Q]? {
   guard angle.constant_value() != Some(0.0) else { return None }
   Some({
     operation: GlobalPhase(GlobalPhase::new(angle)),
@@ -31,4 +39,10 @@ fn[Q] GlobalPhase::instruction(angle : ParamExpr) -> Instruction[Q]? {
 /// Return the zero-wire gate when the phase has a numeric angle.
 pub fn GlobalPhase::gate(self : GlobalPhase) -> @gate.Gate? {
   self.gate
+}
+
+///|
+/// Return the angle before parameter binding.
+pub fn GlobalPhase::angle(self : GlobalPhase) -> ParamExpr {
+  self.angle
 }

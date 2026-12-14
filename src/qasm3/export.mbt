@@ -4,13 +4,6 @@
 pub fn[Q : @circuit.Qid] serialize(
   circuit : @circuit.Circuit[Q],
 ) -> String raise ExportError {
-  guard circuit.parameters().is_empty() &&
-    circuit.global_phase().constant_value() is Some(phase) &&
-    phase.is_finite() else {
-    raise UnsupportedCircuit(
-      message="expected bound parameters and a finite global phase",
-    )
-  }
   let qubits = circuit.qids()
   guard qubits.iter().all(q => q.dim() == 2U) else {
     raise UnsupportedCircuit(
@@ -28,6 +21,10 @@ pub fn[Q : @circuit.Qid] serialize(
     for (name, _) in @builder.standard_gates {
       names[name] = ()
     }
+  }
+  for param in circuit.parameters() {
+    reserve_name(param.name(), names)
+    lines.push("input float[64] \{param.name()};")
   }
   let quantum = circuit.qregs().iter().map(entry => entry.0)
   let classical = circuit.cregs().iter().map(entry => entry.0)
@@ -56,8 +53,9 @@ pub fn[Q : @circuit.Qid] serialize(
     lines,
   )
   write_body(circuit, qlabels, clabels, keys, names, lines)
-  if phase != 0 {
-    lines.push("gphase(" + angle_literal(phase) + ");")
+  let phase = circuit.global_phase()
+  if phase.constant_value() != Some(0.0) {
+    lines.push("gphase(" + angle_text(phase) + ");")
   }
   lines.join("\n")
 }
@@ -485,8 +483,8 @@ fn[Q] write_instruction(
     Barrier => "barrier"
     Channel(channel) if is_reset(channel) => "reset"
     Gate(gate) => return write_gate(gate, wires, index, lines)
-    GlobalPhase(phase) if phase.gate() is Some(g) =>
-      return write_gate(g, wires, index, lines)
+    GlobalPhase(phase) =>
+      return lines.push("gphase(" + angle_text(phase.angle()) + ");")
     _ =>
       raise UnsupportedInstruction(
         index~,
@@ -637,11 +635,11 @@ fn write_standard(
     Phase(t) | CPhase(t) | CRX(t) | CRY(t) | CRZ(t) =>
       emit(rotation_call(gate.name(), [t], index), args)
     RX(t) | RY(t) | RZ(t) => {
-      let angle = t.to_angle() catch {
-        InvalidAngle(message) | InvalidGate(message) =>
-          raise UnsupportedInstruction(index~, message~)
-      }
-      emit(rotation_call(gate.name(), [angle], index), args)
+      let angle = t.expression().assign(Map([])) catch {
+          InvalidParameter(message) | NameConflict(message) =>
+            raise UnsupportedInstruction(index~, message~)
+        }
+      emit(gate.name() + "(" + angle_text(angle) + ")", args)
     }
     U(t, p, l) => write_u(t, p, l, 0, args, index, emit)
     R(t, p) =>
@@ -708,6 +706,38 @@ fn rotation_call(
     raise UnsupportedInstruction(index~, message="gate angles must be finite")
   }
   name + "(" + angles.iter().map(angle_literal).join(", ") + ")"
+}
+
+///|
+fn angle_text(expr : @circuit.ParamExpr) -> String raise ExportError {
+  let out = StringBuilder()
+  fn write(e : @circuit.ParamExpr) -> Unit raise ExportError {
+    match e {
+      Constant(value) => out.write_string(angle_literal(value))
+      Symbol(parameter) => out.write_string(parameter.name())
+      Binary(op, left, right) => {
+        out.write_char('(')
+        write(left)
+        out.write_string(
+          match op {
+            Plus => " + "
+            Minus => " - "
+            Times => " * "
+            Divide => {
+              if right is Constant(0.0) {
+                raise UnsupportedCircuit(message="division by zero")
+              }
+              " / "
+            }
+          },
+        )
+        write(right)
+        out.write_char(')')
+      }
+    }
+  }
+  write(expr)
+  out.to_string()
 }
 
 ///|

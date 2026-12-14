@@ -7,6 +7,7 @@ pub(all) struct Modifiers {
 
 ///|
 pub(all) struct ResolvedCall {
+  name : String
   gate : CircuitGate
   arguments : Array[NumericExpr]
   modifiers : Modifiers
@@ -62,7 +63,7 @@ priv struct GateExpansion {
 fn GateExpansion::expand(
   plan : GateExpansion,
   call : ResolvedCall,
-  params : Array[Double],
+  params : Array[@circuit.ParamExpr],
   parent : GateTargets,
   depth : Int32,
 ) -> Unit raise BuildError {
@@ -82,8 +83,18 @@ fn GateExpansion::expand(
   }
   match call.gate.body {
     Native(make) => {
+      let values = []
+      for arg in args {
+        guard arg is Constant(x) else {
+          for _ in 0..<mods.repetitions {
+            plan.symbolic(call, args, targets)
+          }
+          return
+        }
+        values.push(x)
+      }
       plan.reserve(mods.repetitions, call.span)
-      let op = make(args).modified(targets.controls, targets.inverse) catch {
+      let op = make(values).modified(targets.controls, targets.inverse) catch {
         e => raise Invalid(call.span, @debug.to_string(e))
       }
       for _ in 0..<mods.repetitions {
@@ -114,7 +125,7 @@ fn GateExpansion::reserve(
 fn GateExpansion::expand_body(
   plan : GateExpansion,
   body : Array[BodyCall],
-  args : Array[Double],
+  args : Array[@circuit.ParamExpr],
   targets : GateTargets,
   depth : Int32,
 ) -> Unit raise BuildError {
@@ -154,9 +165,9 @@ fn Primitive::modified(
       @gate.Gate::unitary("U", [2U], data)
     }
     Phase(theta) => {
-      let angle = if inverse { -theta } else { theta }
+      let angle = if inverse { -theta.value() } else { theta.value() }
       if controls.is_empty() {
-        return Phase(angle)
+        return Phase(@circuit.ParamExpr::constant(angle))
       }
       @gate.Gate::diagonal("gphase", [], [@maths.Complex::exp_i(angle)])
     }
@@ -200,4 +211,108 @@ pub fn distinct(
     }
     seen[id] = ()
   }
+}
+
+///|
+/// Stores symbolic angles on axis rotations. Keep relative phases
+/// when a gate is controlled, including controls added by a modifier.
+fn GateExpansion::symbolic(
+  plan : GateExpansion,
+  call : ResolvedCall,
+  args : Array[@circuit.ParamExpr],
+  targets : GateTargets,
+) -> Unit raise BuildError {
+  let controls = if call.gate.qubits == 2 {
+    targets.controls + [1U]
+  } else {
+    targets.controls
+  }
+  let rotations : Array[@gate.StandardGate] = []
+  let two = @circuit.ParamExpr::constant(2)
+  let phase = match call.name {
+    "rx" | "crx" => {
+      rotations.push(RX(args[0]))
+      None
+    }
+    "ry" | "cry" => {
+      rotations.push(RY(args[0]))
+      None
+    }
+    "rz" | "crz" => {
+      rotations.push(RZ(args[0]))
+      None
+    }
+    "gphase" => Some(args[0])
+    "p" | "phase" | "u1" | "cp" | "cphase" => {
+      rotations.push(RZ(args[0]))
+      Some(args[0] / two)
+    }
+    "U" | "cu" | "u2" | "u3" => {
+      let (t, p, l) = if call.name == "u2" {
+        (@circuit.ParamExpr::constant(@math.PI / 2), args[0], args[1])
+      } else {
+        (args[0], args[1], args[2])
+      }
+      rotations.push(RZ(l))
+      rotations.push(RY(t))
+      rotations.push(RZ(p))
+      match call.name {
+        "U" => Some((t + p + l) / two)
+        "cu" => Some(args[3] + (p + l) / two)
+        _ => None
+      }
+    }
+    _ => raise Invalid(call.span, "unsupported symbolic gate")
+  }
+  let order = if targets.inverse { rotations.rev() } else { rotations }
+  for gate in order {
+    plan.rotation(gate, targets, controls, call.span)
+  }
+  if phase is Some(angle) {
+    plan.relative_phase(angle, targets, controls, call.span)
+  }
+}
+
+///|
+fn GateExpansion::rotation(
+  plan : GateExpansion,
+  gate : @gate.StandardGate,
+  targets : GateTargets,
+  controls : Array[UInt32],
+  span : SourceRange,
+) -> Unit raise BuildError {
+  plan.reserve(1, span)
+  let op = Primitive::Unitary(@gate.Gate::standard(gate)).modified(
+    controls,
+    targets.inverse,
+  ) catch {
+    e => raise Invalid(span, @debug.to_string(e))
+  }
+  plan.steps.push({
+    op,
+    operands: targets.wires[:controls.length() + 1].to_owned(),
+  })
+}
+
+///|
+/// A phase on the active control state is an RZ on the last control
+/// and half the phase on the remaining controls.
+fn GateExpansion::relative_phase(
+  plan : GateExpansion,
+  angle : @circuit.ParamExpr,
+  targets : GateTargets,
+  controls : Array[UInt32],
+  span : SourceRange,
+) -> Unit raise BuildError {
+  let mut phase = angle
+  for i = controls.length() - 1; i >= 0; i = i - 1 {
+    let rotation = if controls[i] == 1U { phase } else { -phase }
+    plan.rotation(RZ(rotation), targets, controls[:i].to_owned(), span)
+    phase = phase / @circuit.ParamExpr::constant(2)
+  }
+  plan.reserve(1, span)
+  plan.steps.push({
+    op: Phase(if targets.inverse { -phase } else { phase }),
+    operands: [],
+  })
 }

@@ -3,7 +3,7 @@ pub(all) enum Primitive {
   Barrier
   Unitary(@gate.Gate)
   PhasedU(@gate.StandardGate, Double)
-  Phase(Double)
+  Phase(@circuit.ParamExpr)
 }
 
 ///|
@@ -55,7 +55,14 @@ pub let builtin_gates : Array[(String, CircuitGate)] = [
       body: Native(a => phased_u(a[0], a[1], a[2], a[0] / 2)),
     },
   ),
-  ("gphase", { params: 1, qubits: 0, body: Native(a => Phase(a[0])), }),
+  (
+    "gphase",
+    {
+      params: 1,
+      qubits: 0,
+      body: Native(a => Phase(@circuit.ParamExpr::constant(a[0]))),
+    },
+  ),
 ]
 
 ///|

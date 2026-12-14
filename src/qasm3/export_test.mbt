@@ -331,3 +331,61 @@ test "while jumps target the nearest loop and retest its condition" {
     expected,
   )
 }
+
+///|
+test "symbolic inputs preserve grouping, shared parameters and nested phases" {
+  let source =
+    #|OPENQASM 3.0;
+    #|include "stdgates.inc";
+    #|input angle theta;
+    #|input float[64] phi;
+    #|qubit[2] q;
+    #|bit flag;
+    #|gate turn(t) a { rx(t) a; ry(-t / 2) a; }
+    #|turn((theta - phi) * (theta + 0.5)) q[0];
+    #|ctrl @ rz(theta / (phi + 2)) q[0], q[1];
+    #|if (!flag) { gphase(phi); inv @ ry(theta) q[1]; }
+    #|gphase(theta / 4);
+  let original = @qasm3.loads(source)
+  let text = @qasm3.serialize(original)
+  assert_true(text.contains("input float[64] theta;"))
+  let restored = @qasm3.loads(text)
+  assert_eq(restored.parameters().map(p => p.name()), ["phi", "theta"])
+  let sim = @simulator.StateVectorSimulator::new()
+  for c in [original, restored] {
+    c.bind((c.get_parameter("theta").unwrap(), 0.75))
+    assert_eq(c.parameters().length(), 1)
+    c.bind((c.get_parameter("phi").unwrap(), -0.25))
+  }
+  assert_eq(
+    sim.simulate(original).state.statevector().amplitudes(),
+    sim.simulate(restored).state.statevector().amplitudes(),
+  )
+  check_amplitudes(restored)
+}
+
+///|
+test "binding symbolic gates matches numeric gates including relative phase" {
+  let source =
+    #|include "stdgates.inc";
+    #|qubit[3] q;
+    #|h q;
+    #|inv @ U(theta,0.1,0.2) q[0];
+    #|p(theta) q[1];
+    #|cp(theta) q[0],q[1];
+    #|crx(theta) q[1],q[2];
+    #|negctrl @ cu(0.6,theta,0.9,theta) q[1],q[2],q[0];
+    #|ctrl @ negctrl @ gphase(theta) q[0],q[1];
+    #|u2(0.4,theta) q[2];
+    #|u3(theta,0.4,0.9) q[1];
+  let symbolic = @qasm3.loads("input float theta;\n" + source)
+  let restored = @qasm3.loads(@qasm3.serialize(symbolic))
+  restored.bind((restored.get_parameter("theta").unwrap(), -0.57))
+  let numeric = @qasm3.loads("const float theta = -0.57;\n" + source)
+  let sim = @simulator.StateVectorSimulator::new()
+  let a = sim.simulate(numeric).state.statevector().amplitudes()
+  let b = sim.simulate(restored).state.statevector().amplitudes()
+  for i, amplitude in a {
+    assert_true((amplitude - b[i]).abs() < 1.0e-12)
+  }
+}

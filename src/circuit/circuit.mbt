@@ -481,7 +481,7 @@ fn[Q] Circuit::execution_instructions(
   self : Circuit[Q],
 ) -> Iter[Instruction[Q]] {
   let ops = self.instructions()
-  match GlobalPhase::instruction(self.global_phase) {
+  match GlobalPhase::from_validated_angle(self.global_phase) {
     Some(phase) => Iter::singleton(phase).concat(ops)
     None => ops
   }

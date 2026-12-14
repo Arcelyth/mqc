@@ -103,7 +103,9 @@ pub fn[Q] ForLoop::is_uniform(Self[Q]) -> Bool
 pub fn[Q] ForLoop::iteration(Self[Q], Int32) -> Iter[Instruction[Q]]
 
 type GlobalPhase
+pub fn GlobalPhase::angle(Self) -> @parameter.ParamExpr
 pub fn GlobalPhase::gate(Self) -> @gate.Gate?
+pub fn[Q] GlobalPhase::instruction(@parameter.ParamExpr) -> Instruction[Q]? raise @parameter.ParameterError
 
 type IfElse[Q]
 pub fn[Q] IfElse::condition(Self[Q]) -> &Condition

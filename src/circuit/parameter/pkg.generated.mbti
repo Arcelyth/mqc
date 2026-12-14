@@ -17,7 +17,11 @@ pub fn ParameterError::to_repr(Self) -> @debug.Repr
 
 // Types and methods
 #derive(Eq, @debug.Debug)
-type ParamExpr
+pub enum ParamExpr {
+  Constant(Double)
+  Symbol(Parameter)
+  Binary(ParamOp, ParamExpr, ParamExpr)
+}
 pub fn ParamExpr::assign(Self, Map[Parameter, Self]) -> Self raise ParameterError
 pub fn ParamExpr::constant(Double) -> Self
 pub fn ParamExpr::constant_value(Self) -> Double?
@@ -28,6 +32,14 @@ pub impl Div for ParamExpr
 pub impl Mul for ParamExpr
 pub impl Neg for ParamExpr
 pub impl Sub for ParamExpr
+
+#derive(Eq, @debug.Debug)
+pub enum ParamOp {
+  Plus
+  Minus
+  Times
+  Divide
+}
 
 type Parameter
 pub fn Parameter::expr(Self) -> ParamExpr

@@ -3,6 +3,7 @@ package "Arcelyth/mqc/qasm3/internal/builder"
 
 import {
   "Arcelyth/mqc/circuit",
+  "Arcelyth/mqc/circuit/parameter",
   "Arcelyth/mqc/gate",
   "Arcelyth/mqc/qinfo",
 }
@@ -88,7 +89,7 @@ pub(all) struct Modifiers {
 }
 
 pub(all) struct NumberValue {
-  value : Double
+  value : @parameter.ParamExpr
   integer : Bool
 }
 
@@ -99,13 +100,13 @@ pub(all) enum NumericExpr {
   Negative(SourceRange, NumericExpr)
   Arithmetic(SourceRange, ArithmeticOp, NumericExpr, NumericExpr)
 }
-pub fn NumericExpr::eval(Self, Array[Double]) -> NumberValue raise BuildError
+pub fn NumericExpr::eval(Self, Array[@parameter.ParamExpr]) -> NumberValue raise BuildError
 
 pub(all) enum Primitive {
   Barrier
   Unitary(@gate.Gate)
   PhasedU(@gate.StandardGate, Double)
-  Phase(Double)
+  Phase(@parameter.ParamExpr)
 }
 
 pub(all) struct Register {
@@ -117,6 +118,7 @@ pub(all) struct Register {
 }
 
 pub(all) struct ResolvedCall {
+  name : String
   gate : CircuitGate
   arguments : Array[NumericExpr]
   modifiers : Modifiers

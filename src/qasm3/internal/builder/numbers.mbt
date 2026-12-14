@@ -1,6 +1,6 @@
 ///|
 pub(all) struct NumberValue {
-  value : Double
+  value : @circuit.ParamExpr
   integer : Bool
 }
 
@@ -54,7 +54,7 @@ pub fn integer_literal(
   let n = parse_integer(text) catch {
     _ => raise Invalid(span, "integer outside supported range")
   }
-  { value: n.to_double(), integer: true, }
+  { value: @circuit.ParamExpr::constant(n.to_double()), integer: true, }
 }
 
 ///|
@@ -68,7 +68,7 @@ pub fn float_literal(
   guard n.is_finite() else {
     raise Invalid(span, "float literal must be finite")
   }
-  { value: n, integer: false, }
+  { value: @circuit.ParamExpr::constant(n), integer: false, }
 }
 
 ///|
@@ -93,7 +93,7 @@ pub(all) enum NumericExpr {
 ///|
 pub fn NumericExpr::eval(
   self : NumericExpr,
-  params : Array[Double],
+  params : Array[@circuit.ParamExpr],
 ) -> NumberValue raise BuildError {
   let (span, result) = match self {
     Fixed(n) => return n
@@ -103,20 +103,25 @@ pub fn NumericExpr::eval(
       }
       return { value, integer: false, }
     }
-    Function(span, f, arg) =>
-      (span, { value: f(arg.eval(params).value), integer: false, })
+    Function(span, f, arg) => {
+      guard arg.eval(params).value is Constant(x) else {
+        raise Invalid(span, "math functions require a constant argument")
+      }
+      (span, { value: @circuit.ParamExpr::constant(f(x)), integer: false, })
+    }
     Negative(span, e) => {
       let n = e.eval(params)
-      (span, { ..n, value: -n.value, })
+      guard n.value is Constant(x) else { return { ..n, value: -n.value, } }
+      (span, { ..n, value: @circuit.ParamExpr::constant(-x), })
     }
     Arithmetic(span, op, l, r) =>
       (span, op.apply(span, l.eval(params), r.eval(params)))
   }
-  guard result.value.is_finite() else {
+  guard result.value is Constant(value) else { return result }
+  guard value.is_finite() else {
     raise Invalid(span, "numeric expression must be finite")
   }
-  if result.integer &&
-    (result.value < -2147483648.0 || result.value > 2147483647.0) {
+  if result.integer && (value < -2147483648.0 || value > 2147483647.0) {
     raise Invalid(span, "integer outside supported range")
   }
   result
@@ -130,8 +135,21 @@ fn ArithmeticOp::apply(
   c : NumberValue,
 ) -> NumberValue raise BuildError {
   let integer = a.integer && c.integer
-  let x = a.value
-  let y = c.value
+  guard a.value is Constant(x) && c.value is Constant(y) else {
+    let value = match op {
+      Add => a.value + c.value
+      Sub => a.value - c.value
+      Mul => a.value * c.value
+      Div => {
+        guard c.value.constant_value() != Some(0.0) else {
+          raise Invalid(span, "division by zero")
+        }
+        a.value / c.value
+      }
+      Mod | Pow => raise Invalid(span, "unsupported symbolic operator")
+    }
+    return { value, integer: false, }
+  }
   let value = match op {
     Add => x + y
     Sub => x - y
@@ -141,5 +159,5 @@ fn ArithmeticOp::apply(
     Pow if !integer || y >= 0 => @math.pow(x, y)
     _ => raise Invalid(span, "unsupported arithmetic operation")
   }
-  { value, integer, }
+  { value: @circuit.ParamExpr::constant(value), integer, }
 }
