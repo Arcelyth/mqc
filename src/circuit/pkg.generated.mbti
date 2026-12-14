@@ -47,6 +47,7 @@ pub fn[Q] Circuit::copy(Self[Q]) -> Self[Q]
 pub fn[Q] Circuit::cregs(Self[Q]) -> RegisterData[ClbitId]
 pub fn[Q : Qid] Circuit::dim(Self[Q]) -> Array[UInt32]
 pub fn[Q : Qid] Circuit::extend_ops(Self[Q], Array[Instruction[Q]]) -> Unit raise CircuitError
+pub fn[Q : Qid] Circuit::for_each(Self[Q], Array[Self[Q]]) -> Unit raise CircuitError
 pub fn[Q : Qid] Circuit::for_loop(Self[Q], Int32, Self[Q]) -> Unit raise CircuitError
 pub fn[Q : Qid] Circuit::from_op(Array[Instruction[Q]]) -> Self[Q] raise CircuitError
 pub fn[Q] Circuit::get_parameter(Self[Q], String) -> @parameter.Parameter?
@@ -86,6 +87,8 @@ pub(all) enum ConditionExpr {
 }
 
 pub(all) enum ControlFlow[Q] {
+  Break
+  Continue
   Guarded(&Condition, Operation[Q])
   IfElse(IfElse[Q])
   ForLoop(ForLoop[Q])
@@ -96,6 +99,8 @@ pub fn[Q] ControlFlow::name(Self[Q]) -> String
 type ForLoop[Q]
 pub fn[Q] ForLoop::body(Self[Q]) -> Iter[Instruction[Q]]
 pub fn[Q] ForLoop::count(Self[Q]) -> Int32
+pub fn[Q] ForLoop::is_uniform(Self[Q]) -> Bool
+pub fn[Q] ForLoop::iteration(Self[Q], Int32) -> Iter[Instruction[Q]]
 
 type GlobalPhase
 pub fn GlobalPhase::gate(Self) -> @gate.Gate?
@@ -109,6 +114,7 @@ pub fn[Q] IfElse::select(Self[Q], &MeasurementRecord) -> Iter[Instruction[Q]] ra
 type Instruction[Q]
 pub fn[Q] Instruction::clbits(Self[Q]) -> ReadOnlyArray[ClbitId]
 pub fn[Q] Instruction::gate(Self[Q]) -> @gate.Gate?
+pub fn[Q] Instruction::jumps(Self[Q]) -> Bool
 pub fn[Q : Qid] Instruction::new(Operation[Q], Array[Q], clbits? : Array[ClbitId]) -> Self[Q] raise CircuitError
 pub fn[Q] Instruction::operation(Self[Q]) -> Operation[Q]
 pub fn[Q] Instruction::parameters(Self[Q]) -> Array[String]

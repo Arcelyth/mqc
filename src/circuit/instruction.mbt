@@ -32,6 +32,12 @@ pub fn[Q : Qid] Instruction::new(
     Channel(channel) => Some(channel.shape())
     Measure(measurement) => Some(measurement.shape)
     GlobalPhase(_) => Some(try! @maths.Shape::new([]))
+    ControlFlow(Break | Continue) => {
+      guard qubits.is_empty() && clbits.is_empty() else {
+        raise InvalidState("loop jumps have no operands")
+      }
+      None
+    }
     ControlFlow(_) =>
       raise InvalidState("add control flow with a circuit block method")
   }
@@ -96,7 +102,7 @@ pub fn[Q] Instruction::when(
   match self.operation {
     Measure(_) =>
       raise InvalidCondition("measurements must execute on every shot")
-    ControlFlow(IfElse(_) | ForLoop(_) | WhileLoop(_)) =>
+    ControlFlow(Break | Continue | IfElse(_) | ForLoop(_) | WhileLoop(_)) =>
       raise InvalidCondition(
         "use a conditional branch around a control-flow block",
       )
@@ -193,7 +199,7 @@ pub fn[Q] Instruction::record_width(self : Instruction[Q]) -> Int32 {
     | Gate(_)
     | Channel(_)
     | GlobalPhase(_)
-    | ControlFlow(Guarded(_, _)) => 0
+    | ControlFlow(Break | Continue | Guarded(_, _)) => 0
   }
 }
 
@@ -226,16 +232,28 @@ fn[Q : Qid] Instruction::draw_column(
 }
 
 ///|
-/// Yield each counted loop iteration in execution order.
+/// Return whether the instruction can break or continue its enclosing loop.
+/// A jump inside another loop belongs to that inner loop.
+pub fn[Q] Instruction::jumps(self : Instruction[Q]) -> Bool {
+  match self.operation {
+    ControlFlow(Break | Continue) => true
+    ControlFlow(IfElse(branch)) =>
+      branch.on_true().concat(branch.on_false()).any(i => i.jumps())
+    _ => false
+  }
+}
+
+///|
+/// Expand counted loops unless a jump needs the enclosing loop.
 pub fn expand_counted_loops(
   body : Iter[Instruction[Int32]],
 ) -> Iter[Instruction[Int32]] {
   body.flat_map(instruction => {
     match instruction.operation {
-      ControlFlow(ForLoop(block)) =>
-        Iter::repeat(block)
-        .take(block.count)
-        .flat_map(b => expand_counted_loops(b.body.iter()))
+      ControlFlow(ForLoop(block)) if !block.body().any(i => i.jumps()) =>
+        Int32::until(0, block.count).flat_map(i => {
+          expand_counted_loops(block.iteration(i))
+        })
       _ => Iter::singleton(instruction)
     }
   })

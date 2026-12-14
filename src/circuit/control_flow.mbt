@@ -1,5 +1,7 @@
 ///|
 pub(all) enum ControlFlow[Q] {
+  Break
+  Continue
   Guarded(&Condition, Operation[Q])
   IfElse(IfElse[Q])
   ForLoop(ForLoop[Q])
@@ -46,10 +48,10 @@ pub fn[Q] IfElse::on_false(self : IfElse[Q]) -> Iter[Instruction[Q]] {
 }
 
 ///|
-/// A counted loop captures its body at construction. 
+/// A counted loop stores one shared body or one body for each index.
 struct ForLoop[Q] {
   count : Int32
-  body : Array[Instruction[Q]]
+  bodies : Array[Array[Instruction[Q]]]
   names : Array[String]
   width : Int32
 }
@@ -60,9 +62,25 @@ pub fn[Q] ForLoop::count(self : ForLoop[Q]) -> Int32 {
 }
 
 ///|
-/// Iterate over the instructions of one iteration.
+/// Visit each stored body once. A repeated body is stored only once.
 pub fn[Q] ForLoop::body(self : ForLoop[Q]) -> Iter[Instruction[Q]] {
-  self.body.iter()
+  self.bodies.iter().flat_map(body => body.iter())
+}
+
+///|
+/// A uniform loop uses the same instructions for every iteration.
+pub fn[Q] ForLoop::is_uniform(self : ForLoop[Q]) -> Bool {
+  self.bodies.length() == 1
+}
+
+///|
+/// Return the instructions for a zero-based iteration.
+pub fn[Q] ForLoop::iteration(
+  self : ForLoop[Q],
+  i : Int32,
+) -> Iter[Instruction[Q]] {
+  guard i >= 0 && i < self.count else { return Iter::empty() }
+  self.bodies[if self.is_uniform() { 0 } else { i }].iter()
 }
 
 ///|
@@ -95,6 +113,8 @@ pub fn[Q] WhileLoop::body(self : WhileLoop[Q]) -> Iter[Instruction[Q]] {
 ///|
 pub fn[Q] ControlFlow::name(self : ControlFlow[Q]) -> String {
   match self {
+    Break => "break"
+    Continue => "continue"
     Guarded(condition, inner) => inner.name() + " when " + condition.name()
     IfElse(_) => "if_else"
     ForLoop(_) => "for_loop"
@@ -108,6 +128,8 @@ fn[Q, R] ControlFlow::map_wires(
   map : (Q) -> R,
 ) -> ControlFlow[R] {
   match self {
+    Break => Break
+    Continue => Continue
     Guarded(condition, inner) => Guarded(condition, inner.map_wires(map))
     IfElse(branch) =>
       IfElse({
@@ -120,7 +142,7 @@ fn[Q, R] ControlFlow::map_wires(
     ForLoop(block) =>
       ForLoop({
         count: block.count,
-        body: map_instructions(block.body, map),
+        bodies: block.bodies.map(body => map_instructions(body, map)),
         names: block.names,
         width: block.width,
       })
@@ -141,6 +163,7 @@ fn[Q] ControlFlow::assign_parameters(
   bindings : Map[Parameter, ParamExpr],
 ) -> ControlFlow[Q] raise {
   match self {
+    Break | Continue => self
     Guarded(condition, inner) =>
       Guarded(condition, inner.assign_parameters(bindings))
     IfElse(branch) => {
@@ -152,13 +175,13 @@ fn[Q] ControlFlow::assign_parameters(
       IfElse({ ..branch, on_true, on_false, names, })
     }
     ForLoop(block) => {
-      let body = assign_instructions(block.body, bindings)
+      let bodies = block.bodies.map(body => assign_instructions(body, bindings))
       let names = if block.count > 0 {
-        instruction_parameter_names(body.iter())
+        instruction_parameter_names(bodies.iter().flat_map(body => body.iter()))
       } else {
         []
       }
-      ForLoop({ ..block, body, names, })
+      ForLoop({ ..block, bodies, names, })
     }
     WhileLoop(block) => {
       let body = assign_instructions(block.body, bindings)

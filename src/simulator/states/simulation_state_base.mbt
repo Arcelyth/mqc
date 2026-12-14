@@ -81,46 +81,72 @@ pub impl @circuit.MeasurementRecord for SimulationStateBase with fn latest(
 pub extend SimulationStateBase with @circuit.MeasurementRecord::{latest}
 
 ///|
-/// Run a branch on the same state so measurements inside it are available
-/// to later instructions. 
-/// Fill unused columns with -1 after the arm finishes.
+/// A branch passes a jump up to the nearest loop. Pad the skipped part of
+/// this body so that the next iteration starts in its own record columns.
+fn SimulationStateBase::run_body(
+  self : SimulationStateBase,
+  body : Iter[@circuit.Instruction[Int32]],
+  apply : (@circuit.Instruction[Int32]) -> Unit raise,
+) -> @circuit.ControlFlow[Int32]? raise {
+  for child in body {
+    let jump = match child.operation() {
+      ControlFlow(Break) => Some(@circuit.ControlFlow::Break)
+      ControlFlow(Continue) => Some(@circuit.ControlFlow::Continue)
+      ControlFlow(IfElse(branch)) => {
+        let start = self.history.digits.length()
+        let result = self.run_body(branch.select(self.history), apply)
+        self.history.pad(start, child.record_width())
+        result
+      }
+      _ => {
+        apply(child)
+        None
+      }
+    }
+    if jump is Some(_) {
+      for skipped in body {
+        self.history.pad(self.history.digits.length(), skipped.record_width())
+      }
+      return jump
+    }
+  }
+  None
+}
+
+///|
 fn SimulationStateBase::dispatch(
   self : SimulationStateBase,
   instruction : @circuit.Instruction[Int32],
   apply : (@circuit.Instruction[Int32]) -> Unit raise,
 ) -> @circuit.Operation[Int32]? raise {
+  let start = self.history.digits.length()
   match instruction.operation() {
-    ControlFlow(ForLoop(block)) => {
-      for _ in 0..<block.count() {
-        for child in block.body() {
-          apply(child)
+    ControlFlow(ForLoop(block)) =>
+      for i in 0..<block.count() {
+        if self.run_body(block.iteration(i), apply) is Some(Break) {
+          break
         }
       }
-      None
-    }
     ControlFlow(WhileLoop(block)) => {
-      let start = self.history.digits.length()
       let mut iterations = 0
       while block.condition().evaluate(self.history) {
         if iterations == block.max_iterations() {
           raise StateError::IterationLimit(iterations)
         }
-        for child in block.body() {
-          apply(child)
-        }
         iterations += 1
+        if self.run_body(block.body(), apply) is Some(Break) {
+          break
+        }
       }
-      self.history.pad(start, instruction.record_width())
-      None
     }
-    ControlFlow(IfElse(branch)) => {
-      let start = self.history.digits.length()
-      for child in branch.select(self.history) {
-        apply(child)
+    ControlFlow(IfElse(branch)) =>
+      if self.run_body(branch.select(self.history), apply) is Some(_) {
+        raise StateError::InvalidState("loop jump outside a loop")
       }
-      self.history.pad(start, instruction.record_width())
-      None
-    }
-    operation => self.resolve(operation)
+    ControlFlow(Break | Continue) =>
+      raise StateError::InvalidState("loop jump outside a loop")
+    operation => return self.resolve(operation)
   }
+  self.history.pad(start, instruction.record_width())
+  None
 }

@@ -1,3 +1,4 @@
+
 ///|
 /// The operation stored in an instruction. The instruction carries its operands.
 pub(all) enum Operation[Q] {
@@ -77,7 +78,11 @@ fn[Q] Operation::parameters(self : Operation[Q]) -> Array[String] {
       names.sort_by(String::lexical_compare)
       names
     }
-    Barrier | Opaque(_, _) | Channel(_) | Measure(_) => []
+    Barrier
+    | Opaque(_, _)
+    | Channel(_)
+    | Measure(_)
+    | ControlFlow(Break | Continue) => []
   }
 }
 
@@ -101,7 +106,7 @@ fn[Q] Operation::collect_symbols(
       }
     }
     ControlFlow(ForLoop(block)) if block.count > 0 =>
-      for instruction in block.body {
+      for instruction in block.body() {
         instruction.operation.collect_symbols(symbols)
       }
     ControlFlow(WhileLoop(block)) if block.max_iterations > 0 =>

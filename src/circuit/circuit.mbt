@@ -138,7 +138,8 @@ pub fn[Q] Circuit::operations(self : Circuit[Q]) -> Iter[Instruction[Q]] {
   .instructions()
   .filter(instruction => {
     match instruction.operation {
-      ControlFlow(IfElse(_) | ForLoop(_) | WhileLoop(_)) => false
+      ControlFlow(Break | Continue | IfElse(_) | ForLoop(_) | WhileLoop(_)) =>
+        false
       _ => true
     }
   })
@@ -310,10 +311,13 @@ fn[Q : Qid] Circuit::noisy_body(
           self.noisy_body(branch.on_false.iter(), [], model),
         )
       ControlFlow(ForLoop(block)) =>
-        result.for_loop(
-          block.count,
-          self.noisy_body(block.body.iter(), [], model),
-        )
+        if block.is_uniform() {
+          result.for_loop(block.count, self.noisy_body(block.body(), [], model))
+        } else {
+          result.for_each(
+            block.bodies.map(body => self.noisy_body(body.iter(), [], model)),
+          )
+        }
       ControlFlow(WhileLoop(block)) =>
         result.while_loop(
           block.condition,
@@ -386,7 +390,13 @@ fn[Q : Qid] adjoint_body(
         raise InvalidGate("if_else has no circuit adjoint")
       ControlFlow(ForLoop(block)) =>
         if block.count > 0 {
-          result.for_loop(block.count, adjoint_body([], block.body))
+          if block.is_uniform() {
+            result.for_loop(block.count, adjoint_body([], block.bodies[0]))
+          } else {
+            result.for_each(
+              block.bodies.rev().map(body => adjoint_body([], body)),
+            )
+          }
         } else {
           result.ops.push(instruction)
         }
@@ -536,9 +546,44 @@ pub fn[Q : Qid] Circuit::for_loop(
   self.append_block(
     body.qubits,
     body.clbits,
-    ForLoop({ count, body: ops, names, width, }),
+    ForLoop({ count, bodies: [ops], names, width, }),
   )
   self.include_registers(body)
+}
+
+///|
+/// Execute one body per iteration. Break and continue target the whole loop.
+pub fn[Q : Qid] Circuit::for_each(
+  self : Circuit[Q],
+  iterations : Array[Circuit[Q]],
+) -> Unit raise CircuitError {
+  if iterations.is_empty() {
+    return
+  }
+  let bodies = iterations.map(body => body.execution_instructions().collect())
+  let qubits = Registry::new([]).with_targets(
+    iterations.iter().map(c => c.qubits.items[:]),
+  )
+  let clbits = Registry::new([]).with_ids(
+    iterations.iter().flat_map(c => c.clbits.items.iter()),
+  )
+  let names = instruction_parameter_names(
+    bodies.iter().flat_map(body => body.iter()),
+  )
+  let mut width = 0
+  for body in iterations {
+    let n = body.record_width()
+    guard n <= 2147483647 - width else { raise SizeLimit(2147483647) }
+    width += n
+  }
+  self.append_block(
+    qubits,
+    clbits,
+    ForLoop({ count: bodies.length(), bodies, names, width, }),
+  )
+  for body in iterations {
+    self.include_registers(body)
+  }
 }
 
 ///|
