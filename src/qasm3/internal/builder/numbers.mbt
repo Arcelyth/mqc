@@ -72,6 +72,75 @@ pub fn float_literal(
 }
 
 ///|
+/// Keep tick counts exact even when they exceed the precision of a Double.
+fn ticks(text : StringView, span : SourceRange) -> UInt64 raise BuildError {
+  fn count(digits : StringView) -> UInt64 raise BuildError {
+    @string.parse_uint64(digits, radix=10) catch {
+      _ => raise Invalid(span, "hardware tick count exceeds UInt64 range")
+    }
+  }
+  if !text.contains_char('.') &&
+    !text.contains_char('e') &&
+    !text.contains_char('E') {
+    return count(text)
+  }
+  let (mantissa, exponent) = match text.find_by(c => c == 'e' || c == 'E') {
+    Some(i) => {
+      let exponent = @string.parse_int(text[i + 1:], radix=10) catch {
+        _ => raise Invalid(span, "hardware tick exponent is out of range")
+      }
+      (text[:i], exponent.to_int64())
+    }
+    None => (text, 0L)
+  }
+  let fractional = match mantissa.find(".") {
+    Some(i) => mantissa.length() - i - 1
+    None => 0
+  }
+  let digits = mantissa.replace_all(old=".", new="").trim_start(chars="0")
+  if digits.is_empty() {
+    return 0UL
+  }
+  let significant = digits.trim_end(chars="0")
+  let shift = (digits.length() - significant.length() - fractional).to_int64() +
+    exponent
+  guard shift >= 0L else {
+    raise Invalid(span, "expected a whole number of hardware ticks")
+  }
+  guard shift <= 19L else {
+    raise Invalid(span, "hardware tick count exceeds UInt64 range")
+  }
+  count(significant.to_owned() + "0".repeat(shift.to_int()))
+}
+
+///|
+pub fn duration_literal(
+  text : StringView,
+  span : SourceRange,
+) -> @circuit.Duration raise BuildError {
+  fn physical(digits : StringView) -> Double raise BuildError {
+    let value = @string.parse_double(
+      digits.trim_end().replace_all(old="_", new=""),
+    ) catch {
+      _ => raise Invalid(span, "invalid duration literal")
+    }
+    guard value.is_finite() && value >= 0.0 else {
+      raise Invalid(span, "duration must be finite and nonnegative")
+    }
+    value
+  }
+  match text {
+    [.. digits, 'd', 't'] =>
+      Dt(ticks(digits.trim_end().replace_all(old="_", new=""), span))
+    [.. digits, 'n', 's'] => Ns(physical(digits))
+    [.. digits, 'u' | 'µ', 's'] => Us(physical(digits))
+    [.. digits, 'm', 's'] => Ms(physical(digits))
+    [.. digits, 's'] => S(physical(digits))
+    _ => raise Invalid(span, "expected a duration unit")
+  }
+}
+
+///|
 pub(all) enum ArithmeticOp {
   Add
   Sub

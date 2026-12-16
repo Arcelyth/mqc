@@ -17,6 +17,8 @@ pub fn clbit_id(Int32) -> @circuit.ClbitId
 
 pub fn distinct(Array[Int32], SourceRange) -> Unit raise BuildError
 
+pub fn duration_literal(StringView, SourceRange) -> @circuit.Duration raise BuildError
+
 pub fn float_literal(StringView, SourceRange) -> NumberValue raise BuildError
 
 pub fn integer_literal(StringView, SourceRange) -> NumberValue raise BuildError
@@ -54,7 +56,7 @@ pub impl @circuit.Condition for BitTest
 
 pub(all) enum BodyCall {
   Apply(ResolvedCall, Array[Int32])
-  Barrier(Array[Int32], SourceRange)
+  Directive(Primitive, Array[Int32], SourceRange)
 }
 
 type Budget
@@ -104,6 +106,7 @@ pub fn NumericExpr::eval(Self, Array[@parameter.ParamExpr]) -> NumberValue raise
 
 pub(all) enum Primitive {
   Barrier
+  Delay(@circuit.Duration)
   Unitary(@gate.Gate)
   PhasedU(@gate.StandardGate, Double)
   Phase(@parameter.ParamExpr)

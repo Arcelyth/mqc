@@ -160,6 +160,15 @@ pub fn[Q : @circuit.Qid] measure(
 }
 
 ///|
+/// Wait on all targets together for the given duration.
+pub fn[Q : @circuit.Qid] delay(
+  duration : @circuit.Duration,
+  targets : Array[Q],
+) -> @circuit.Instruction[Q] raise @circuit.CircuitError {
+  @circuit.Instruction::new(Delay(duration), targets)
+}
+
+///|
 /// Reset the target qubit or qudit to its ground state.
 /// The wire can be used again by later operations in the same circuit.
 pub fn[Q : @circuit.Qid] reset(target : Q) -> @circuit.Instruction[Q] raise {

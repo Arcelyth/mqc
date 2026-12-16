@@ -400,7 +400,7 @@ fn[Q : Qid] adjoint_body(
         } else {
           result.ops.push(instruction)
         }
-      Barrier => result.append(instruction)
+      Barrier | Delay(_) => result.append(instruction)
       Gate(gate) =>
         result.append({ ..instruction, operation: Gate(gate.inverse()), })
       GlobalPhase(phase) => {

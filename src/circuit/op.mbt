@@ -3,6 +3,8 @@
 pub(all) enum Operation[Q] {
   /// Preserve the order of operations on the listed wires across this point.
   Barrier
+  /// All targets wait together for the same duration.
+  Delay(Duration)
   Gate(@gate.Gate)
   /// A named gate call whose implementation is supplied outside the circuit.
   Opaque(String, ReadOnlyArray[Double])
@@ -16,6 +18,7 @@ pub(all) enum Operation[Q] {
 pub fn[Q] Operation::name(self : Operation[Q]) -> String {
   match self {
     Barrier => "barrier"
+    Delay(_) => "delay"
     Gate(gate) => gate.name()
     Opaque(name, _) => name
     Channel(channel) => channel.name()
@@ -42,6 +45,7 @@ fn[Q, R] Operation::map_wires(
 ) -> Operation[R] {
   match self {
     Barrier => Barrier
+    Delay(duration) => Delay(duration)
     Gate(gate) => Gate(gate)
     Opaque(name, arguments) => Opaque(name, arguments)
     Channel(channel) => Channel(channel)
@@ -61,7 +65,7 @@ fn[Q] Operation::assign_parameters(
     GlobalPhase(phase) =>
       GlobalPhase(GlobalPhase::new(phase.angle.assign(bindings)))
     ControlFlow(flow) => ControlFlow(flow.assign_parameters(bindings))
-    Barrier | Opaque(_, _) | Channel(_) | Measure(_) => self
+    Barrier | Delay(_) | Opaque(_, _) | Channel(_) | Measure(_) => self
   }
 }
 
@@ -78,6 +82,7 @@ fn[Q] Operation::parameters(self : Operation[Q]) -> Array[String] {
       names
     }
     Barrier
+    | Delay(_)
     | Opaque(_, _)
     | Channel(_)
     | Measure(_)
@@ -120,7 +125,7 @@ fn[Q] Operation::collect_symbols(
 fn[Q] Operation::parameter_symbols(self : Operation[Q]) -> Array[Parameter] {
   match self {
     Gate(gate) => gate.parameters()
-    Barrier | Opaque(_, _) | Channel(_) | Measure(_) => []
+    Barrier | Delay(_) | Opaque(_, _) | Channel(_) | Measure(_) => []
     GlobalPhase(phase) => phase.angle.parameters()
     ControlFlow(Guarded(_, inner)) => inner.parameter_symbols()
     ControlFlow(_) => {

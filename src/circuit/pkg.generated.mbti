@@ -96,6 +96,16 @@ pub(all) enum ControlFlow[Q] {
 }
 pub fn[Q] ControlFlow::name(Self[Q]) -> String
 
+#derive(Eq, @debug.Debug)
+pub(all) enum Duration {
+  Dt(UInt64)
+  Ns(Double)
+  Us(Double)
+  Ms(Double)
+  S(Double)
+}
+pub impl Show for Duration
+
 type ForLoop[Q]
 pub fn[Q] ForLoop::body(Self[Q]) -> Iter[Instruction[Q]]
 pub fn[Q] ForLoop::count(Self[Q]) -> Int32
@@ -142,6 +152,7 @@ pub impl Condition for MeasurementCondition
 
 pub(all) enum Operation[Q] {
   Barrier
+  Delay(Duration)
   Gate(@gate.Gate)
   Opaque(String, ReadOnlyArray[Double])
   Channel(@qinfo.Channel)

@@ -15,6 +15,7 @@ pub using @circuit {
   // Alias of QuditId.
   type Qudit,
   type Operation,
+  type Duration,
   type ControlFlow,
   type ClbitId,
   // Alias of ClbitId.

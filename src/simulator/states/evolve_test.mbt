@@ -46,3 +46,13 @@ test "evolve rejects gates after measurement" {
   }
   assert_true(unsupported_fast_path is Err(@states.StateError::InvalidState(_)))
 }
+
+///|
+test "an ideal delay preserves coherence between gates" {
+  let q = @circuit.QubitId(0U)
+  let h = @circuit.Instruction::new(Gate(@gate.Gate::standard(H)), [q])
+  let delay = @circuit.Instruction::new(Delay(Ns(10.0)), [q])
+  let circuit = @circuit.Circuit::from_op([h, delay, h])
+  let state = @states.evolve(circuit)
+  assert_true((state.amplitude(0).re - 1.0).abs() < 1.0e-12)
+}

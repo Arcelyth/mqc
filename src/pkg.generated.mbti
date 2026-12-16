@@ -22,6 +22,8 @@ pub fn[Q : @circuit.Qid] cy(Q, Q) -> @circuit.Instruction[Q] raise @circuit.Circ
 
 pub fn[Q : @circuit.Qid] cz(Q, Q) -> @circuit.Instruction[Q] raise @circuit.CircuitError
 
+pub fn[Q : @circuit.Qid] delay(@circuit.Duration, Array[Q]) -> @circuit.Instruction[Q] raise @circuit.CircuitError
+
 pub fn[Q : @circuit.Qid] h(Q) -> @circuit.Instruction[Q] raise @circuit.CircuitError
 
 pub fn[Q : @circuit.Qid] i(Q) -> @circuit.Instruction[Q] raise @circuit.CircuitError
@@ -93,6 +95,8 @@ pub using @states {type DensityMatrix}
 pub using @simulator {type DensityMatrixSimulator}
 
 pub using @states {type DensityMatrixState}
+
+pub using @circuit {type Duration}
 
 pub using @result {type ExecutionResult}
 

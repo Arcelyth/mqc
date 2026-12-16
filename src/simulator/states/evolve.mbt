@@ -18,7 +18,7 @@ pub fn evolve_indexed(
   let mut measuring = false
   for instruction in @circuit.expand_counted_loops(instructions.iter()) {
     let operation = instruction.operation()
-    if operation is Barrier {
+    if operation is (Barrier | Delay(_)) {
       continue
     }
     if operation is ControlFlow(_) {

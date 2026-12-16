@@ -179,3 +179,40 @@ test "imported while loops use the default iteration limit" {
   let result = Ok(sim.run(bounded)) catch { e => Err(e) }
   assert_true(result is Err(@simulator.StateError::IterationLimit(1024)))
 }
+
+///|
+test "a delay synchronizes all selected wires in operand order" {
+  let source =
+    #|qubit[3] q;
+    #|let pair = q[{2,0}];
+    #|delay[1_000 dt] pair, q[1];
+    #|delay[2.5µs];
+  let ops = @qasm3.loads(source, max_instructions=2).instructions().collect()
+  assert_eq(ops.length(), 2)
+  assert_true(ops[0].operation() is Delay(Dt(1000UL)))
+  assert_eq(ops[0].targets().map(q => q.id()), [2U, 0U, 1U])
+  assert_true(ops[1].operation() is Delay(Us(2.5)))
+  assert_eq(ops[1].targets().map(q => q.id()), [0U, 1U, 2U])
+}
+
+///|
+test "a controlled custom gate maps delay operands to its target wires" {
+  let source =
+    #|gate wait_pair a,b { delay[3ns] b,a; }
+    #|qubit[3] q;
+    #|ctrl @ wait_pair q[0], q[1], q[2];
+  let op = @qasm3.loads(source).instructions().next().unwrap()
+  assert_true(op.operation() is Delay(Ns(3.0)))
+  assert_eq(op.targets().map(q => q.id()), [2U, 1U])
+}
+
+///|
+test "delay requires a duration literal and quantum operands" {
+  for
+    source in [
+      "qubit q; delay[2] q;", "qubit q; delay[-1ns] q;", "bit c; delay[1ns] c;",
+      "qubit q; delay[1ns] q,q;",
+    ] {
+    ignore(load_error(source))
+  }
+}

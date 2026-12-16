@@ -190,11 +190,17 @@ fn Builder::operation(
       b.measure(source, target.map(t => b.select(t.value, Classical)))
     Reset(source) => b.reset(source)
     Barrier(operands) => {
-      let wires = b.barrier_wires(operands, b.nq)
+      let wires = b.directive_wires(operands, b.nq)
       if !wires.is_empty() {
         b.budget.reserve(1, stmt.span.source_range())
         b.emit(Barrier, wires.map(@builder.qubit_id), stmt.span)
       }
+    }
+    Delay(expr, operands) => {
+      let duration = delay_duration(expr)
+      let wires = b.directive_wires(operands, b.nq, reject_duplicates=true)
+      b.budget.reserve(1, stmt.span.source_range())
+      b.emit(Delay(duration), wires.map(@builder.qubit_id), stmt.span)
     }
     GateCall(call) => b.apply(call)
     Scope(stmts) => b.scope(stmts)
@@ -216,6 +222,16 @@ fn Builder::operation(
     For(ty, name, domain, body) => b.for_loop(ty, name, domain, body)
     While(cond, body) => b.while_loop(cond, body)
     _ => raise stmt.span.build_error("unsupported circuit statement")
+  }
+}
+
+///|
+fn delay_duration(expr : Spanned[Expr]) -> @circuit.Duration raise BuildError {
+  match expr.value {
+    Literal(Timing(text)) =>
+      @builder.duration_literal(text, expr.span.source_range())
+    Group(inner) => delay_duration(inner)
+    _ => raise expr.span.build_error("expected a duration literal for delay")
   }
 }
 
@@ -566,14 +582,29 @@ fn Builder::define_gate(
         formals[key] = Qubit(b.resolve_alias(name, parts, formals~))
       }
       Barrier(operands) => {
-        let wires = b.barrier_wires(operands, def.qubits.length(), formals~)
+        let wires = b.directive_wires(operands, def.qubits.length(), formals~)
         if !wires.is_empty() {
-          body.push(Barrier(wires, stmt.span.source_range()))
+          body.push(Directive(Barrier, wires, stmt.span.source_range()))
         }
+      }
+      Delay(expr, operands) => {
+        let wires = b.directive_wires(
+          operands,
+          def.qubits.length(),
+          formals~,
+          reject_duplicates=true,
+        )
+        body.push(
+          Directive(
+            Delay(delay_duration(expr)),
+            wires,
+            stmt.span.source_range(),
+          ),
+        )
       }
       _ =>
         raise stmt.span.build_error(
-          "expected a gate call, alias or barrier in a gate body",
+          "expected a gate call, alias, delay or barrier in a gate body",
         )
     }
   }
@@ -617,6 +648,7 @@ fn Builder::emit_step(
       Gate(@gate.Gate::standard(g))
     }
     Barrier => Barrier
+    Delay(duration) => Delay(duration)
     Unitary(g) => Gate(g)
   }
   b.emit(op, step.operands.map(i => @builder.qubit_id(ids[i])), span)
@@ -1043,11 +1075,12 @@ fn Builder::operand(
 }
 
 ///|
-fn Builder::barrier_wires(
+fn Builder::directive_wires(
   b : Builder,
   operands : Array[Spanned[Operand]],
   count : Int32,
   formals~ : Map[String, GateFormal] = {},
+  reject_duplicates~ : Bool = false,
 ) -> Array[Int32] raise BuildError {
   if operands.is_empty() {
     return Array::makei(count, i => i)
@@ -1056,7 +1089,13 @@ fn Builder::barrier_wires(
   for operand in operands {
     let selected = b.operand(operand, formals~)
     for lane in 0..<selected.width() {
-      wires[selected.wire(lane)] = ()
+      let wire = selected.wire(lane)
+      if reject_duplicates && wires.contains(wire) {
+        raise operand.span.build_error(
+          "delay operands must refer to distinct qubits",
+        )
+      }
+      wires[wire] = ()
     }
   }
   wires.keys().collect()

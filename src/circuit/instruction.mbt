@@ -22,6 +22,13 @@ pub fn[Q : Qid] Instruction::new(
       }
       None
     }
+    Delay(duration) => {
+      guard !qubits.is_empty() && clbits.is_empty() else {
+        raise InvalidState("delay needs quantum operands only")
+      }
+      duration.validate()
+      None
+    }
     Gate(gate) => Some(gate.shape())
     Opaque(_, _) => {
       guard !qubits.is_empty() && clbits.is_empty() else {
@@ -195,6 +202,7 @@ pub fn[Q] Instruction::record_width(self : Instruction[Q]) -> Int32 {
     ControlFlow(IfElse(branch)) => branch.width
     Measure(_) => self.qubits.length()
     Barrier
+    | Delay(_)
     | Opaque(_, _)
     | Gate(_)
     | Channel(_)
@@ -211,6 +219,7 @@ fn[Q : Qid] Instruction::draw_column(
 ) -> Unit {
   let (label, measurement) = match self.operation {
     Measure(measurement) => ("M(\{measurement.key.escape()})", true)
+    Delay(duration) => ("delay[\{duration}]", false)
     _ => (self.operation.name(), false)
   }
   let symbols : Map[Int32, String] = Map([])

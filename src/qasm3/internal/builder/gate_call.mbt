@@ -17,7 +17,7 @@ pub(all) struct ResolvedCall {
 ///|
 pub(all) enum BodyCall {
   Apply(ResolvedCall, Array[Int32])
-  Barrier(Array[Int32], SourceRange)
+  Directive(Primitive, Array[Int32], SourceRange)
 }
 
 ///|
@@ -134,11 +134,11 @@ fn GateExpansion::expand_body(
     match child {
       Apply(call, operands) =>
         plan.expand(call, args, targets.child(operands), depth)
-      Barrier(operands, span) => {
+      Directive(op, operands, span) => {
         plan.reserve(1, span)
         let offset = targets.controls.length()
         plan.steps.push({
-          op: Barrier,
+          op,
           operands: operands.map(i => targets.wires[offset + i]),
         })
       }
@@ -153,7 +153,7 @@ fn Primitive::modified(
   inverse : Bool,
 ) -> Primitive raise {
   let gate = match self {
-    Barrier => return Barrier
+    Barrier | Delay(_) => return self
     PhasedU(g, phase) => {
       let gate = if inverse { g.inverse() } else { g }
       let angle = if inverse { -phase } else { phase }

@@ -1,6 +1,7 @@
 ///|
 pub(all) enum Primitive {
   Barrier
+  Delay(@circuit.Duration)
   Unitary(@gate.Gate)
   PhasedU(@gate.StandardGate, Double)
   Phase(@circuit.ParamExpr)

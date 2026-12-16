@@ -382,3 +382,28 @@ test "binding symbolic gates matches numeric gates including relative phase" {
     assert_true((amplitude - b[i]).abs() < 1.0e-12)
   }
 }
+
+///|
+test "delay round trip preserves duration units and synchronized targets" {
+  let durations : Array[@circuit.Duration] = [
+    Dt(18446744073709551615UL),
+    Ns(0.0),
+    Us(0.125),
+    Ms(4.0),
+    S(1.0e-10),
+  ]
+  let wires = [@circuit.QubitId(0U), @circuit.QubitId(1U)]
+  let circuit = @circuit.Circuit::new(wires)
+  for duration in durations {
+    circuit.append(@circuit.Instruction::new(Delay(duration), wires.rev()))
+  }
+  let text = @qasm3.serialize(circuit)
+  assert_true(text.contains("delay[18446744073709551615dt] q1, q0;"))
+  let ops = @qasm3.loads(text).instructions().collect()
+  assert_eq(ops.length(), durations.length())
+  for i, op in ops {
+    guard op.operation() is Delay(duration) else { fail("expected a delay") }
+    assert_eq(duration, durations[i])
+    assert_eq(op.targets(), wires.rev())
+  }
+}

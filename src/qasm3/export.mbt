@@ -494,6 +494,7 @@ fn[Q] write_instruction(
   }
   let call = match op {
     Barrier => "barrier"
+    Delay(duration) => "delay[\{duration}]"
     Channel(channel) if is_reset(channel) => "reset"
     Gate(gate) => return write_gate(gate, wires, index, lines, stdgates)
     GlobalPhase(phase) =>

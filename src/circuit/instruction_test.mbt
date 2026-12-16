@@ -14,3 +14,28 @@ test "instruction copies its targets and classical bits" {
   assert_eq(inst.targets(), [q])
   assert_eq(inst.clbits(), [bit])
 }
+
+///|
+test "delay rejects invalid durations and operands" {
+  let q = @circuit.QubitId(0U)
+  let invalid : Array[@circuit.Duration] = [
+    Ns(-1.0),
+    Us(1.0 / 0.0),
+    S(0.0 / 0.0),
+  ]
+  for duration in invalid {
+    let result = Ok(@circuit.Instruction::new(Delay(duration), [q])) catch {
+      e => Err(e)
+    }
+    assert_true(result is Err(@circuit.CircuitError::InvalidState(_)))
+  }
+  let op : @circuit.Operation[@circuit.Qubit] = Delay(Dt(1UL))
+  let empty = Ok(@circuit.Instruction::new(op, [])) catch { e => Err(e) }
+  assert_true(empty is Err(@circuit.CircuitError::InvalidState(_)))
+  let classical = Ok(
+    @circuit.Instruction::new(op, [q], clbits=[@circuit.ClbitId(0U)]),
+  ) catch {
+    e => Err(e)
+  }
+  assert_true(classical is Err(@circuit.CircuitError::InvalidState(_)))
+}
