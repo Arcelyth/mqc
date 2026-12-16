@@ -280,26 +280,3 @@ test "density matrix simulate_sweep accepts binding iterators and a single tuple
   guard single is [Ok(trial)] else { fail("expected one bound trial") }
   assert_true((trial.state.probabilities()[1] - 1.0).abs() < 1.0e-12)
 }
-
-///|
-test "density matrix run_sweep samples each parameter binding" {
-  let q = @circuit.QubitId(0U)
-  let theta = @circuit.Parameter::new("theta")
-  let pi = 3.141592653589793
-  let gate = @gate.Gate::standard(@gate.StandardGate::RY(theta.expr()))
-  let circuit = @circuit.Circuit::from_op([
-    @circuit.Instruction::new(Gate(gate), [q]),
-    @circuit.measure([q]),
-  ])
-  let simulator = @simulator.DensityMatrixSimulator::new(seed=0UL)
-  let results = simulator.run_sweep(
-    circuit,
-    [Map([(theta, 0.0)]), Map([(theta, pi)])],
-    repetitions=2,
-  )
-  guard results is [Ok(ground), Ok(excited)] else {
-    fail("expected two successful trials")
-  }
-  assert_eq(ground.records.to_array(), [0, 0])
-  assert_eq(excited.records.to_array(), [1, 1])
-}

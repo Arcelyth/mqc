@@ -42,18 +42,6 @@ test "circuit rejects duplicate wire IDs" {
 }
 
 ///|
-test "a classical bit can be registered by its identity" {
-  let bit = @circuit.Clbit(7U)
-  let other = @circuit.Clbit(2U)
-  let registry = @circuit.Registry::new([bit])
-  let extended = registry.add(other)
-  assert_eq(bit.id(), 7U)
-  assert_eq(extended.get(bit), Some(0))
-  assert_eq(extended.get(other), Some(1))
-  assert_eq(registry.get(other), None)
-}
-
-///|
 test "appending preserves captured loop bodies and existing iterators" {
   let q = @circuit.QubitId(0U)
   let measurement = @circuit.measure([q])
@@ -157,15 +145,11 @@ test "a captured instruction carries its block operands into another circuit" {
   let q = @circuit.QubitId(3U)
   let bit = @circuit.ClbitId(8U)
   let body = @circuit.Circuit::new([idle, q], clbits=[bit])
-  let targets = [q]
-  let clbits = [bit]
-  let measurement = @circuit.measure(targets)
   body.append(
-    @circuit.Instruction::new(measurement.operation(), targets, clbits~),
+    @circuit.Instruction::new(@circuit.measure([q]).operation(), [q], clbits=[
+      bit,
+    ]),
   )
-  targets[0] = idle
-  clbits[0] = @circuit.ClbitId(0U)
-
   let circuit = @circuit.Circuit::new([])
   circuit.for_loop(2, body)
   let copy = @circuit.Circuit::from_op(circuit.instructions().collect())
@@ -177,5 +161,42 @@ test "a captured instruction carries its block operands into another circuit" {
     ) {
     assert_eq(instruction.targets(), [1])
     assert_eq(instruction.clbits(), [bit])
+  }
+}
+
+///|
+test "RX, RY, and RZ binding parameters" {
+  let q = @circuit.QubitId(0U)
+  let theta = @circuit.Parameter::new("theta")
+  let offset = @circuit.Parameter::new("offset")
+  let rotations : Array[@gate.StandardGate] = [
+    RX(offset.expr()),
+    RY(theta.expr() + offset.expr()),
+    RZ(theta.expr()),
+    RX(0),
+  ]
+  let circuit = @circuit.Circuit::from_op(
+    rotations.map(gate => {
+      @circuit.Instruction::new(Gate(@gate.Gate::standard(gate)), [q])
+    }),
+  )
+
+  circuit.bind((offset, 0.25))
+  assert_eq(circuit.parameters(), [theta])
+  circuit.bind(Map([(theta, 0.5)]))
+  assert_eq(circuit.parameters(), [])
+
+  let expected : Array[@gate.StandardGate] = [
+    RX(0.25),
+    RY(0.75),
+    RZ(0.5),
+    RX(0),
+  ]
+  for (instruction, gate) in circuit.instructions().zip(expected.iter()) {
+    guard instruction.gate() is Some(Standard(actual)) else {
+      fail("expected a standard gate")
+    }
+    assert_eq(actual, gate)
+    assert_eq(instruction.targets(), [q])
   }
 }

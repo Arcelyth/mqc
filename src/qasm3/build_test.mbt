@@ -167,3 +167,15 @@ test "symbolic inputs cannot set wire counts or divide by zero" {
     ),
   )
 }
+
+///|
+test "imported while loops use the default iteration limit" {
+  let sim = @simulator.StateVectorSimulator::new()
+  let source =
+    #|qubit q;
+    #|bit c;
+    #|while (!c) { c = measure q; }
+  let bounded = @qasm3.parse(source).to_circuit()
+  let result = Ok(sim.run(bounded)) catch { e => Err(e) }
+  assert_true(result is Err(@simulator.StateError::IterationLimit(1024)))
+}

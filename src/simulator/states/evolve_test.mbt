@@ -33,3 +33,16 @@ test "evolve preserves phase and target order before terminal measurements" {
     assert_true((amplitude.im - expected_im).abs() < 1.0e-12)
   }
 }
+
+///|
+test "evolve rejects gates after measurement" {
+  let q = @circuit.QubitId(0U)
+  let circuit = @circuit.Circuit::from_op([
+    @circuit.measure([q]),
+    @circuit.Instruction::new(Gate(@gate.Gate::standard(X)), [q]),
+  ])
+  let unsupported_fast_path = Ok(@states.evolve(circuit)) catch {
+    error => Err(error)
+  }
+  assert_true(unsupported_fast_path is Err(@states.StateError::InvalidState(_)))
+}

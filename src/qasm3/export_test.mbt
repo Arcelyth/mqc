@@ -263,13 +263,6 @@ test "while loops use standard syntax and local simulation limits" {
   let restored = @qasm3.loads(text)
   let sim = @simulator.StateVectorSimulator::new()
   assert_eq(sim.run(restored).records_for("flag"), [[[1], [0]]])
-  let source =
-    #|qubit q;
-    #|bit c;
-    #|while (!c) { c = measure q; }
-  let bounded = @qasm3.parse(source).to_circuit()
-  let result = Ok(sim.run(bounded)) catch { e => Err(e) }
-  assert_true(result is Err(@simulator.StateError::IterationLimit(1024)))
 }
 
 ///|

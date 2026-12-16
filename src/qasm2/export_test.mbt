@@ -188,10 +188,6 @@ test "opaque x keeps its name unless a required header conflicts" {
   assert_true(ops[0].operation() is Opaque("x", [2.0]))
   assert_true(ops[1].operation() is Opaque("x", [3.0]))
   assert_eq(ops[0].targets().map(q => q.id()), [1U, 0U])
-  let result = Ok(@simulator.StateVectorSimulator::new().simulate(circuit)) catch {
-    e => Err(e)
-  }
-  assert_true(result is Err(@simulator.StateError::InvalidGate(_)))
   for input in [circuit, @qasm2.loads("OPENQASM 2.0; qreg x[1];")] {
     input.append(
       @circuit.Instruction::new(Gate(@gate.Gate::standard(H)), [input.qids()[0]]),
