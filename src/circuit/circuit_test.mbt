@@ -200,3 +200,30 @@ test "RX, RY, and RZ binding parameters" {
     assert_eq(instruction.targets(), [q])
   }
 }
+
+///|
+test "box captures the body and preserves its duration through binding and remapping" {
+  let q = @circuit.QubitId(2U)
+  let theta = @circuit.Parameter::new("theta")
+  let gate = @gate.Gate::standard(RX(theta.expr()))
+  let body = @circuit.Circuit::from_op([
+    @circuit.Instruction::new(Gate(gate), [q]),
+  ])
+  let circuit = @circuit.Circuit::new([])
+  circuit.box(body, duration=Ns(10.0))
+  body.append(@circuit.measure([q]))
+  assert_eq(circuit.parameters(), [theta])
+  circuit.bind((theta, 0.25))
+  let mapped = circuit.remap(_ => @circuit.QubitId(7U)).adjoint()
+  guard mapped.instructions().next().unwrap().operation()
+    is ControlFlow(Box(block)) else {
+    fail("expected box")
+  }
+  assert_eq(block.duration(), Some(Ns(10.0)))
+  guard block.body().collect() is [inst] &&
+    inst.gate() is Some(Standard(RX(angle))) else {
+    fail("expected one bound rotation")
+  }
+  assert_eq(angle.to_angle(), -0.25)
+  assert_eq(inst.targets(), [@circuit.QubitId(7U)])
+}

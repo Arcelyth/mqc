@@ -91,6 +91,7 @@ pub(all) enum Binding {
   Alias(@builder.Selection)
   Gate(@builder.CircuitGate)
   Constant(@builder.NumberValue)
+  Duration(@builder.TimeValue)
 }
 
 pub(all) enum CalParameter {

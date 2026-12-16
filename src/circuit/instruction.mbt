@@ -109,7 +109,14 @@ pub fn[Q] Instruction::when(
   match self.operation {
     Measure(_) =>
       raise InvalidCondition("measurements must execute on every shot")
-    ControlFlow(Break | Continue | IfElse(_) | ForLoop(_) | WhileLoop(_)) =>
+    ControlFlow(
+      Break
+      | Continue
+      | IfElse(_)
+      | ForLoop(_)
+      | WhileLoop(_)
+      | Box(_),
+    ) =>
       raise InvalidCondition(
         "use a conditional branch around a control-flow block",
       )
@@ -197,6 +204,7 @@ fn[Q] instruction_parameter_names(
 /// A branch reserves space for the wider arm.
 pub fn[Q] Instruction::record_width(self : Instruction[Q]) -> Int32 {
   match self.operation {
+    ControlFlow(Box(block)) => block.width
     ControlFlow(WhileLoop(block)) => block.width
     ControlFlow(ForLoop(block)) => block.width
     ControlFlow(IfElse(branch)) => branch.width
@@ -246,6 +254,7 @@ fn[Q : Qid] Instruction::draw_column(
 pub fn[Q] Instruction::jumps(self : Instruction[Q]) -> Bool {
   match self.operation {
     ControlFlow(Break | Continue) => true
+    ControlFlow(Box(block)) => block.body().any(i => i.jumps())
     ControlFlow(IfElse(branch)) =>
       branch.on_true().concat(branch.on_false()).any(i => i.jumps())
     _ => false
@@ -254,14 +263,18 @@ pub fn[Q] Instruction::jumps(self : Instruction[Q]) -> Bool {
 
 ///|
 /// Expand counted loops unless a jump needs the enclosing loop.
+/// Ideal simulation can also visit the contents of timing boxes directly.
 pub fn expand_counted_loops(
   body : Iter[Instruction[Int32]],
+  expand_boxes~ : Bool = false,
 ) -> Iter[Instruction[Int32]] {
   body.flat_map(instruction => {
     match instruction.operation {
+      ControlFlow(Box(block)) if expand_boxes =>
+        expand_counted_loops(block.body(), expand_boxes~)
       ControlFlow(ForLoop(block)) if !block.body().any(i => i.jumps()) =>
         Int32::until(0, block.count).flat_map(i => {
-          expand_counted_loops(block.iteration(i))
+          expand_counted_loops(block.iteration(i), expand_boxes~)
         })
       _ => Iter::singleton(instruction)
     }

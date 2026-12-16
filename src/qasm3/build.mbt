@@ -32,6 +32,7 @@ pub(all) enum Binding {
   Alias(Selection)
   Gate(CircuitGate)
   Constant(NumberValue)
+  Duration(@builder.TimeValue)
 }
 
 ///|
@@ -145,6 +146,8 @@ fn Builder::statement(
       }
     }
     QuantumDecl(ty, name) | LegacyDecl(ty, name) => ignore(b.register(ty, name))
+    ClassicalDecl(ty, name, init) if ty.value is Duration =>
+      b.declare_symbol(name, b.constant_binding(ty, init))
     ClassicalDecl(ty, name, init) => {
       let target = b.register(ty, name)
       if init is Some(i) {
@@ -164,7 +167,8 @@ fn Builder::statement(
       let param = @circuit.Parameter::new(name.value.to_owned())
       b.declare_symbol(name, Constant({ value: param.expr(), integer: false, }))
     }
-    Constant(ty, name, init) => b.declare_constant(ty, name, init)
+    Constant(ty, name, init) =>
+      b.declare_symbol(name, b.constant_binding(ty, Some(init)))
     Alias(name, parts) =>
       b.declare_symbol(name, Alias(b.resolve_alias(name, parts)))
     GateDef(def) => b.define_gate(def)
@@ -197,13 +201,21 @@ fn Builder::operation(
       }
     }
     Delay(expr, operands) => {
-      let duration = delay_duration(expr)
+      let duration = b.duration(expr)
       let wires = b.directive_wires(operands, b.nq, reject_duplicates=true)
       b.budget.reserve(1, stmt.span.source_range())
       b.emit(Delay(duration), wires.map(@builder.qubit_id), stmt.span)
     }
     GateCall(call) => b.apply(call)
     Scope(stmts) => b.scope(stmts)
+    Box(width, body) => {
+      let duration = width.map(expr => b.duration(expr))
+      b.budget.reserve(1, stmt.span.source_range())
+      let circuit = b.block_body(
+        Some({ value: Scope(body.value), span: body.span, }),
+      )
+      b.append_block(stmt.span, c => c.box(circuit, duration?))
+    }
     // An unbraced branch or loop can consist of just one alias declaration.
     Alias(name, parts) => ignore(b.resolve_alias(name, parts))
     Break | Continue => {
@@ -226,13 +238,15 @@ fn Builder::operation(
 }
 
 ///|
-fn delay_duration(expr : Spanned[Expr]) -> @circuit.Duration raise BuildError {
-  match expr.value {
-    Literal(Timing(text)) =>
-      @builder.duration_literal(text, expr.span.source_range())
-    Group(inner) => delay_duration(inner)
-    _ => raise expr.span.build_error("expected a duration literal for delay")
+fn Builder::duration(
+  b : Builder,
+  expr : Spanned[Expr],
+  formals~ : Map[String, GateFormal] = {},
+) -> @circuit.Duration raise BuildError {
+  guard b.numeric_expr(expr, formals, 0) is Time(value, _) else {
+    raise expr.span.build_error("expected a duration")
   }
+  value.duration(expr.span.source_range())
 }
 
 ///|
@@ -371,6 +385,10 @@ fn Builder::numeric_expr(
     raise expr.span.build_error("numeric expression is too deeply nested")
   }
   match expr.value {
+    Literal(Timing(text)) => {
+      let span = expr.span.source_range()
+      Time(@builder.duration_literal(text, span), span)
+    }
     Literal(Integer(text)) =>
       Fixed(@builder.integer_literal(text, expr.span.source_range()))
     Literal(Float(text)) =>
@@ -389,6 +407,8 @@ fn Builder::numeric_expr(
             })
           } else if b.symbols.get(key) is Some(Constant(n)) {
             Fixed(n)
+          } else if b.symbols.get(key) is Some(Duration(value)) {
+            Time(value, expr.span.source_range())
           } else if b.indices.get(key) is Some(index) {
             Fixed({
               value: @circuit.ParamExpr::constant(index().to_double()),
@@ -413,29 +433,35 @@ fn Builder::numeric_expr(
     }
     Group(e) => b.numeric_expr(e, formals, depth + 1)
     Unary({ value: Neg, .. }, e) =>
-      Negative(expr.span.source_range(), b.numeric_expr(e, formals, depth + 1))
-    Binary(op, left, right) =>
-      Arithmetic(
-        op.span.source_range(),
-        arithmetic_op(op),
-        b.numeric_expr(left, formals, depth + 1),
-        b.numeric_expr(right, formals, depth + 1),
-      )
+      b.numeric_expr(e, formals, depth + 1).negative(expr.span.source_range())
+    Binary(op, left, right) => {
+      let operator = arithmetic_op(op)
+      let a = b.numeric_expr(left, formals, depth + 1)
+      let z = b.numeric_expr(right, formals, depth + 1)
+      a.binary(operator, z, op.span.source_range())
+    }
     _ => raise expr.span.build_error("unsupported numeric expression")
   }
 }
 
 ///|
-fn Builder::declare_constant(
+fn Builder::constant_binding(
   b : Builder,
   ty : Spanned[Type],
-  name : Spanned[StringView],
-  init : Spanned[Initializer],
-) -> Unit raise BuildError {
-  guard init.value is Value({ value: Expression(expr), .. }) else {
-    raise init.span.build_error("expected a numeric constant")
+  initializer : Spanned[Initializer]?,
+) -> Binding raise BuildError {
+  guard initializer is Some(init) &&
+    init.value is Value({ value: Expression(expr), .. }) else {
+    raise ty.span.build_error("expected a constant initializer")
   }
-  let n = b.numeric_expr(expr, {}, 0).eval([])
+  let value = b.numeric_expr(expr, {}, 0)
+  if ty.value is Duration {
+    guard value is Time(t, _) else {
+      raise expr.span.build_error("expected a duration")
+    }
+    return Duration(t)
+  }
+  let n = value.eval([])
   guard n.value is Constant(number) else {
     raise init.span.build_error("expected a constant value")
   }
@@ -448,7 +474,7 @@ fn Builder::declare_constant(
         "expected an unsized int, uint or float constant with a matching value",
       )
   }
-  b.declare_symbol(name, Constant(value))
+  Constant(value)
 }
 
 ///|
@@ -596,7 +622,7 @@ fn Builder::define_gate(
         )
         body.push(
           Directive(
-            Delay(delay_duration(expr)),
+            Delay(b.duration(expr, formals~)),
             wires,
             stmt.span.source_range(),
           ),
@@ -936,24 +962,29 @@ fn Builder::append_block(
 }
 
 ///|
-/// Restore any names shadowed by aliases when leaving the block.
+/// Restore names shadowed by local declarations when leaving the block.
 fn Builder::scope(
   b : Builder,
   stmts : Array[Spanned[Stmt]],
 ) -> Unit raise BuildError {
   let previous = Map([])
   for stmt in stmts {
-    if stmt.value is Alias(name, parts) {
-      let key = name.value.to_owned()
-      guard !previous.contains(key) &&
-        @builder.math_constant(name.value) is None else {
-        raise name.span.build_error("'\{key}' is already declared")
+    let (name, binding) : (Spanned[StringView], Binding) = match stmt.value {
+      Alias(name, parts) => (name, Alias(b.resolve_alias(name, parts)))
+      ClassicalDecl(ty, name, init) if ty.value is Duration =>
+        (name, b.constant_binding(ty, init))
+      Constant(ty, name, init) => (name, b.constant_binding(ty, Some(init)))
+      _ => {
+        b.operation(stmt)
+        continue
       }
-      previous[key] = b.symbols.get(key)
-      b.symbols[key] = Alias(b.resolve_alias(name, parts))
-    } else {
-      b.operation(stmt)
     }
+    let key = name.value.to_owned()
+    guard !previous.contains(key) && @builder.math_constant(name.value) is None else {
+      raise name.span.build_error("'\{key}' is already declared")
+    }
+    previous[key] = b.symbols.get(key)
+    b.symbols[key] = binding
   }
   for key, old in previous {
     if old is Some(value) {

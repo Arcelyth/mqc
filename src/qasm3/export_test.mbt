@@ -407,3 +407,20 @@ test "delay round trip preserves duration units and synchronized targets" {
     assert_eq(op.targets(), wires.rev())
   }
 }
+
+///|
+test "nested boxes preserve their boundaries, timing and local phase" {
+  let source =
+    #|include "stdgates.inc";
+    #|qubit[1] q;
+    #|box[20dt] {
+    #|  box {
+    #|    gphase(0.5);
+    #|    h q[0];
+    #|  }
+    #|  delay[5dt] q[0];
+    #|}
+  let text = @qasm3.serialize(@qasm3.loads(source))
+  assert_true(text.has_suffix(source))
+  assert_eq(@qasm3.serialize(@qasm3.loads(text)), text)
+}

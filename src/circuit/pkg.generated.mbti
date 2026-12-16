@@ -10,7 +10,7 @@ import {
 }
 
 // Values
-pub fn expand_counted_loops(Iter[Instruction[Int32]]) -> Iter[Instruction[Int32]]
+pub fn expand_counted_loops(Iter[Instruction[Int32]], expand_boxes? : Bool) -> Iter[Instruction[Int32]]
 
 pub fn[Q : Qid] measure(Array[Q], key? : String) -> Instruction[Q] raise
 
@@ -32,6 +32,10 @@ pub(all) suberror CircuitError {
 pub fn CircuitError::to_repr(Self) -> @debug.Repr
 
 // Types and methods
+type Box[Q]
+pub fn[Q] Box::body(Self[Q]) -> Iter[Instruction[Q]]
+pub fn[Q] Box::duration(Self[Q]) -> Duration?
+
 pub(all) struct ChainedCondition(Array[&Condition])
 
 type Circuit[Q]
@@ -40,6 +44,7 @@ pub fn[Q : Qid] Circuit::adjoint(Self[Q]) -> Self[Q] raise CircuitError
 pub fn[Q : Qid] Circuit::append(Self[Q], Instruction[Q]) -> Unit raise CircuitError
 pub fn[Q] Circuit::assign_parameters(Self[Q], Map[@parameter.Parameter, @parameter.ParamExpr], strict? : Bool) -> Unit raise
 pub fn[Q] Circuit::bind(Self[Q], &@parameter.ParameterBindings, strict? : Bool) -> Unit raise
+pub fn[Q : Qid] Circuit::box(Self[Q], Self[Q], duration? : Duration) -> Unit raise CircuitError
 pub fn[Q] Circuit::clbit_index(Self[Q], ClbitId) -> Int32?
 pub fn[Q] Circuit::clbits(Self[Q]) -> Array[ClbitId]
 pub fn[Q : Qid] Circuit::concat(Self[Q], Self[Q]) -> Self[Q] raise CircuitError
@@ -93,6 +98,7 @@ pub(all) enum ControlFlow[Q] {
   IfElse(IfElse[Q])
   ForLoop(ForLoop[Q])
   WhileLoop(WhileLoop[Q])
+  Box(Box[Q])
 }
 pub fn[Q] ControlFlow::name(Self[Q]) -> String
 

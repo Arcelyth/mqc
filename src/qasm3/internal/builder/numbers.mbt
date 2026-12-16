@@ -72,22 +72,15 @@ pub fn float_literal(
 }
 
 ///|
-/// Keep tick counts exact even when they exceed the precision of a Double.
-fn ticks(text : StringView, span : SourceRange) -> UInt64 raise BuildError {
-  fn count(digits : StringView) -> UInt64 raise BuildError {
-    @string.parse_uint64(digits, radix=10) catch {
-      _ => raise Invalid(span, "hardware tick count exceeds UInt64 range")
-    }
-  }
-  if !text.contains_char('.') &&
-    !text.contains_char('e') &&
-    !text.contains_char('E') {
-    return count(text)
-  }
+/// Return the significant decimal digits and their power of ten.
+fn decimal_parts(
+  text : StringView,
+  span : SourceRange,
+) -> (StringView, Int64) raise BuildError {
   let (mantissa, exponent) = match text.find_by(c => c == 'e' || c == 'E') {
     Some(i) => {
       let exponent = @string.parse_int(text[i + 1:], radix=10) catch {
-        _ => raise Invalid(span, "hardware tick exponent is out of range")
+        _ => raise Invalid(span, "decimal exponent is out of range")
       }
       (text[:i], exponent.to_int64())
     }
@@ -99,25 +92,60 @@ fn ticks(text : StringView, span : SourceRange) -> UInt64 raise BuildError {
   }
   let digits = mantissa.replace_all(old=".", new="").trim_start(chars="0")
   if digits.is_empty() {
-    return 0UL
+    return ("0", 0L)
   }
   let significant = digits.trim_end(chars="0")
-  let shift = (digits.length() - significant.length() - fractional).to_int64() +
-    exponent
+  let shift = digits.length() - significant.length() - fractional
+  (significant, shift.to_int64() + exponent)
+}
+
+///|
+/// Keep tick counts exact even when they exceed the precision of a Double.
+fn ticks(text : StringView, span : SourceRange) -> UInt64 raise BuildError {
+  let (digits, shift) = decimal_parts(text, span)
   guard shift >= 0L else {
     raise Invalid(span, "expected a whole number of hardware ticks")
   }
-  guard shift <= 19L else {
+  guard digits.length().to_int64() + shift <= 20L else {
     raise Invalid(span, "hardware tick count exceeds UInt64 range")
   }
-  count(significant.to_owned() + "0".repeat(shift.to_int()))
+  let integer = if shift == 0L {
+    digits
+  } else {
+    (digits.to_owned() + "0".repeat(shift.to_int()))[:]
+  }
+  @string.parse_uint64(integer, radix=10) catch {
+    _ => raise Invalid(span, "hardware tick count exceeds UInt64 range")
+  }
+}
+
+///|
+/// Scale large tick counts without rounding them to Double.
+fn decimal_ratio(
+  value : Double,
+  span : SourceRange,
+) -> (@bigint.BigInt, @bigint.BigInt) raise BuildError {
+  if value.abs() <= 9007199254740991.0 && value == value.floor() {
+    return (@bigint.BigInt::from_int64(value.to_int64()), 1N)
+  }
+  let (digits, shift) = decimal_parts(value.abs().to_string(), span)
+  let n = @string.parse_bigint(digits, radix=10) catch {
+    _ => raise Invalid(span, "invalid duration scale factor")
+  }
+  let signed = if value < 0.0 { -n } else { n }
+  let scale = 10N.pow(@bigint.BigInt::from_int64(shift.abs()))
+  if shift < 0L {
+    (signed, scale)
+  } else {
+    (signed * scale, 1N)
+  }
 }
 
 ///|
 pub fn duration_literal(
   text : StringView,
   span : SourceRange,
-) -> @circuit.Duration raise BuildError {
+) -> TimeValue raise BuildError {
   fn physical(digits : StringView) -> Double raise BuildError {
     let value = @string.parse_double(
       digits.trim_end().replace_all(old="_", new=""),
@@ -131,11 +159,15 @@ pub fn duration_literal(
   }
   match text {
     [.. digits, 'd', 't'] =>
-      Dt(ticks(digits.trim_end().replace_all(old="_", new=""), span))
-    [.. digits, 'n', 's'] => Ns(physical(digits))
-    [.. digits, 'u' | 'µ', 's'] => Us(physical(digits))
-    [.. digits, 'm', 's'] => Ms(physical(digits))
-    [.. digits, 's'] => S(physical(digits))
+      Ticks(
+        @bigint.BigInt::from_uint64(
+          ticks(digits.trim_end().replace_all(old="_", new=""), span),
+        ),
+      )
+    [.. digits, 'n', 's'] => Physical(physical(digits), Ns)
+    [.. digits, 'u' | 'µ', 's'] => Physical(physical(digits), Us)
+    [.. digits, 'm', 's'] => Physical(physical(digits), Ms)
+    [.. digits, 's'] => Physical(physical(digits), S)
     _ => raise Invalid(span, "expected a duration unit")
   }
 }
@@ -153,10 +185,52 @@ pub(all) enum ArithmeticOp {
 ///|
 pub(all) enum NumericExpr {
   Fixed(NumberValue)
+  Time(TimeValue, SourceRange)
   Parameter(Int32, SourceRange)
   Function(SourceRange, (Double) -> Double, NumericExpr)
   Negative(SourceRange, NumericExpr)
   Arithmetic(SourceRange, ArithmeticOp, NumericExpr, NumericExpr)
+}
+
+///|
+pub fn NumericExpr::negative(
+  self : NumericExpr,
+  span : SourceRange,
+) -> NumericExpr {
+  match self {
+    Time(t, _) => Time(-t, span)
+    _ => Negative(span, self)
+  }
+}
+
+///|
+pub fn NumericExpr::binary(
+  left : NumericExpr,
+  op : ArithmeticOp,
+  right : NumericExpr,
+  span : SourceRange,
+) -> NumericExpr raise BuildError {
+  match (left, right) {
+    (Time(a, _), Time(b, _)) => a.combine(op, b, span)
+    (Time(t, _), scalar) if op is (Mul | Div) =>
+      Time(t.scale(scalar.factor(span), op is Div, span), span)
+    (scalar, Time(t, _)) if op is Mul =>
+      Time(t.scale(scalar.factor(span), false, span), span)
+    (Time(_, _), _) | (_, Time(_, _)) =>
+      raise Invalid(span, "invalid duration arithmetic")
+    _ => Arithmetic(span, op, left, right)
+  }
+}
+
+///|
+fn NumericExpr::factor(
+  self : NumericExpr,
+  span : SourceRange,
+) -> Double raise BuildError {
+  guard self.eval([]).value is Constant(n) else {
+    raise Invalid(span, "duration requires a constant scale factor")
+  }
+  n
 }
 
 ///|
@@ -166,6 +240,7 @@ pub fn NumericExpr::eval(
 ) -> NumberValue raise BuildError {
   let (span, result) = match self {
     Fixed(n) => return n
+    Time(_, span) => raise Invalid(span, "expected a number, found a duration")
     Parameter(i, span) => {
       guard params.get(i) is Some(value) else {
         raise Invalid(span, "expected a compile-time integer")

@@ -72,6 +72,8 @@ pub fn QError::to_repr(Self) -> @debug.Repr
 // Types and methods
 
 // Type aliases
+pub using @circuit {type Box}
+
 pub using @qinfo {type Channel}
 
 pub using @qinfo {type ChannelError}

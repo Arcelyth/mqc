@@ -92,6 +92,7 @@ fn SimulationStateBase::run_body(
     let jump = match child.operation() {
       ControlFlow(Break) => Some(@circuit.ControlFlow::Break)
       ControlFlow(Continue) => Some(@circuit.ControlFlow::Continue)
+      ControlFlow(Box(block)) => self.run_body(block.body(), apply)
       ControlFlow(IfElse(branch)) => {
         let start = self.history.digits.length()
         let result = self.run_body(branch.select(self.history), apply)
@@ -121,6 +122,10 @@ fn SimulationStateBase::dispatch(
 ) -> @circuit.Operation[Int32]? raise {
   let start = self.history.digits.length()
   match instruction.operation() {
+    ControlFlow(Box(block)) =>
+      if self.run_body(block.body(), apply) is Some(_) {
+        raise StateError::InvalidState("loop jump outside a loop")
+      }
     ControlFlow(ForLoop(block)) =>
       for i in 0..<block.count() {
         if self.run_body(block.iteration(i), apply) is Some(Break) {

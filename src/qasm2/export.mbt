@@ -157,6 +157,11 @@ fn[Q : Eq + Hash] instruction_line(
     }
     ControlFlow(Guarded(condition, op)) =>
       (condition_prefix(condition, cregs, index), instruction, op)
+    ControlFlow(Box(_)) =>
+      raise UnsupportedInstruction(
+        index~,
+        message="OpenQASM 2 cannot represent boxes",
+      )
     ControlFlow(_) =>
       raise UnsupportedInstruction(
         index~,

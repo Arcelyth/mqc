@@ -17,7 +17,7 @@ pub fn clbit_id(Int32) -> @circuit.ClbitId
 
 pub fn distinct(Array[Int32], SourceRange) -> Unit raise BuildError
 
-pub fn duration_literal(StringView, SourceRange) -> @circuit.Duration raise BuildError
+pub fn duration_literal(StringView, SourceRange) -> TimeValue raise BuildError
 
 pub fn float_literal(StringView, SourceRange) -> NumberValue raise BuildError
 
@@ -97,12 +97,15 @@ pub(all) struct NumberValue {
 
 pub(all) enum NumericExpr {
   Fixed(NumberValue)
+  Time(TimeValue, SourceRange)
   Parameter(Int32, SourceRange)
   Function(SourceRange, (Double) -> Double, NumericExpr)
   Negative(SourceRange, NumericExpr)
   Arithmetic(SourceRange, ArithmeticOp, NumericExpr, NumericExpr)
 }
+pub fn NumericExpr::binary(Self, ArithmeticOp, Self, SourceRange) -> Self raise BuildError
 pub fn NumericExpr::eval(Self, Array[@parameter.ParamExpr]) -> NumberValue raise BuildError
+pub fn NumericExpr::negative(Self, SourceRange) -> Self
 
 pub(all) enum Primitive {
   Barrier
@@ -144,6 +147,9 @@ pub(all) struct SourceRange {
   start : Int32
   end : Int32
 }
+
+type TimeValue
+pub fn TimeValue::duration(Self, SourceRange) -> @circuit.Duration raise BuildError
 
 #derive(Eq)
 pub(all) enum WireKind {

@@ -50,7 +50,11 @@ fn sampling_plan(
     raise SimulatorError::SizeLimit(2147483647)
   }
 
-  for instruction in @circuit.expand_counted_loops(instructions.iter()) {
+  for
+    instruction in @circuit.expand_counted_loops(
+      instructions.iter(),
+      expand_boxes=true,
+    ) {
     match instruction.operation() {
       Measure(measurement) => {
         let wires = instruction.qubits()

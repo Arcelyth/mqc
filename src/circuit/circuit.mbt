@@ -138,8 +138,14 @@ pub fn[Q] Circuit::operations(self : Circuit[Q]) -> Iter[Instruction[Q]] {
   .instructions()
   .filter(instruction => {
     match instruction.operation {
-      ControlFlow(Break | Continue | IfElse(_) | ForLoop(_) | WhileLoop(_)) =>
-        false
+      ControlFlow(
+        Break
+        | Continue
+        | IfElse(_)
+        | ForLoop(_)
+        | WhileLoop(_)
+        | Box(_),
+      ) => false
       _ => true
     }
   })
@@ -304,6 +310,11 @@ fn[Q : Qid] Circuit::noisy_body(
   let result = Circuit::new(wires)
   for instruction in body {
     match instruction.operation {
+      ControlFlow(Box(block)) =>
+        result.box(
+          self.noisy_body(block.body(), instruction.targets(), model),
+          duration?=block.duration,
+        )
       ControlFlow(IfElse(branch)) =>
         result.if_else(
           branch.condition,
@@ -400,6 +411,11 @@ fn[Q : Qid] adjoint_body(
         } else {
           result.ops.push(instruction)
         }
+      ControlFlow(Box(block)) =>
+        result.box(
+          adjoint_body(instruction.targets(), block.body),
+          duration?=block.duration,
+        )
       Barrier | Delay(_) => result.append(instruction)
       Gate(gate) =>
         result.append({ ..instruction, operation: Gate(gate.inverse()), })
@@ -446,6 +462,15 @@ pub impl[Q : Qid + Show] Show for Circuit[Q] with fn output(self, logger) {
   })
   for instruction in ops {
     match instruction.operation {
+      ControlFlow(Box(block)) => {
+        let label = match block.duration {
+          Some(d) => "box[\{d}]"
+          None => "box"
+        }
+        for row in rows {
+          row.write_string(label + "───")
+        }
+      }
       ControlFlow(WhileLoop(block)) => {
         let label = "while " + block.condition.name()
         for row in rows {
@@ -485,6 +510,28 @@ fn[Q] Circuit::execution_instructions(
     Some(phase) => Iter::singleton(phase).concat(ops)
     None => ops
   }
+}
+
+///|
+/// Capture a block that executes once. Its optional duration constrains
+/// scheduling. Ideal simulation executes the body without advancing a clock.
+pub fn[Q : Qid] Circuit::box(
+  self : Circuit[Q],
+  body : Circuit[Q],
+  duration? : Duration,
+) -> Unit raise CircuitError {
+  if duration is Some(d) {
+    d.validate()
+  }
+  let ops = body.execution_instructions().collect()
+  let block = Box::{
+    duration,
+    body: ops,
+    names: instruction_parameter_names(ops.iter()),
+    width: body.record_width(),
+  }
+  self.append_block(body.qubits, body.clbits, Box(block))
+  self.include_registers(body)
 }
 
 ///|

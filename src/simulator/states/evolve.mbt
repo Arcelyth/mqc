@@ -16,7 +16,11 @@ pub fn evolve_indexed(
   // This path skips measurements and never draws random values.
   let state = StateVectorState::new(dimensions, seed=0UL)
   let mut measuring = false
-  for instruction in @circuit.expand_counted_loops(instructions.iter()) {
+  for
+    instruction in @circuit.expand_counted_loops(
+      instructions.iter(),
+      expand_boxes=true,
+    ) {
     let operation = instruction.operation()
     if operation is (Barrier | Delay(_)) {
       continue

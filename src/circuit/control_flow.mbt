@@ -6,6 +6,28 @@ pub(all) enum ControlFlow[Q] {
   IfElse(IfElse[Q])
   ForLoop(ForLoop[Q])
   WhileLoop(WhileLoop[Q])
+  Box(Box[Q])
+}
+
+///|
+/// A group of instructions that executes once within a timing boundary.
+struct Box[Q] {
+  duration : Duration?
+  body : Array[Instruction[Q]]
+  names : Array[String]
+  width : Int32
+}
+
+///|
+/// The requested duration, if one was specified.
+pub fn[Q] Box::duration(self : Box[Q]) -> Duration? {
+  self.duration
+}
+
+///|
+/// Iterate over the captured instructions in execution order.
+pub fn[Q] Box::body(self : Box[Q]) -> Iter[Instruction[Q]] {
+  self.body.iter()
 }
 
 ///|
@@ -119,6 +141,7 @@ pub fn[Q] ControlFlow::name(self : ControlFlow[Q]) -> String {
     IfElse(_) => "if_else"
     ForLoop(_) => "for_loop"
     WhileLoop(_) => "while_loop"
+    Box(_) => "box"
   }
 }
 
@@ -143,6 +166,13 @@ fn[Q, R] ControlFlow::map_wires(
       ForLoop({
         count: block.count,
         bodies: block.bodies.map(body => map_instructions(body, map)),
+        names: block.names,
+        width: block.width,
+      })
+    Box(block) =>
+      Box({
+        duration: block.duration,
+        body: map_instructions(block.body, map),
         names: block.names,
         width: block.width,
       })
@@ -182,6 +212,10 @@ fn[Q] ControlFlow::assign_parameters(
         []
       }
       ForLoop({ ..block, bodies, names, })
+    }
+    Box(block) => {
+      let body = assign_instructions(block.body, bindings)
+      Box({ ..block, body, names: instruction_parameter_names(body.iter()), })
     }
     WhileLoop(block) => {
       let body = assign_instructions(block.body, bindings)

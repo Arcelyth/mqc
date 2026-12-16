@@ -72,6 +72,7 @@ fn[Q] Operation::assign_parameters(
 ///|
 fn[Q] Operation::parameters(self : Operation[Q]) -> Array[String] {
   match self {
+    ControlFlow(Box(block)) => block.names.copy()
     ControlFlow(IfElse(branch)) => branch.names.copy()
     ControlFlow(ForLoop(block)) => block.names.copy()
     ControlFlow(WhileLoop(block)) => block.names.copy()
@@ -111,6 +112,10 @@ fn[Q] Operation::collect_symbols(
     }
     ControlFlow(ForLoop(block)) if block.count > 0 =>
       for instruction in block.body() {
+        instruction.operation.collect_symbols(symbols)
+      }
+    ControlFlow(Box(block)) =>
+      for instruction in block.body {
         instruction.operation.collect_symbols(symbols)
       }
     ControlFlow(WhileLoop(block)) if block.max_iterations > 0 =>

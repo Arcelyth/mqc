@@ -22,6 +22,7 @@ pub using @circuit {
   type Clbit,
   type Circuit,
   type Instruction,
+  type Box,
   type IfElse,
   type ForLoop,
   type WhileLoop,

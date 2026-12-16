@@ -216,3 +216,49 @@ test "delay requires a duration literal and quantum operands" {
     ignore(load_error(source))
   }
 }
+
+///|
+test "duration expressions resolve units, ratios and scoped names" {
+  let source =
+    #|qubit q;
+    #|const duration offset = -200ns;
+    #|duration d = 1us + offset;
+    #|const float scale = 1ms / 500us;
+    #|box[scale * d] {
+    #|  duration d = (1s - 999ms) / 4;
+    #|  delay[d] q;
+    #|}
+    #|delay[d] q;
+  let ops = @qasm3.loads(source).instructions().collect()
+  guard ops[0].operation() is ControlFlow(Box(block)) else {
+    fail("expected box")
+  }
+  assert_eq(block.duration(), Some(Ns(1600.0)))
+  assert_true(block.body().next().unwrap().operation() is Delay(Ms(0.25)))
+  assert_true(ops[1].operation() is Delay(Ns(800.0)))
+}
+
+///|
+test "tick expressions retain integer precision and resolve loop indices" {
+  let source =
+    #|qubit q;
+    #|duration d = 18446744073709551615dt - 1dt;
+    #|delay[0.5 * d] q;
+    #|for int i in [1:2] { delay[(10dt * i) / 2] q; }
+  let ops = @qasm3.loads(source).instructions().collect()
+  assert_true(ops[0].operation() is Delay(Dt(9223372036854775807UL)))
+  assert_true(ops[1].operation() is Delay(Dt(5UL)))
+  assert_true(ops[2].operation() is Delay(Dt(10UL)))
+}
+
+///|
+test "invalid duration arithmetic fails during import" {
+  for
+    expr in [
+      "1dt + 1ns", "1ns * 2s", "1s + 2", "1ns / 0", "3dt / 2", "1ns - 2ns", "18446744073709551615dt + 1dt",
+    ] {
+    ignore(load_error("qubit q; box[" + expr + "] { reset q; }"))
+  }
+  ignore(load_error("input float n; qubit q; delay[n * 1ns] q;"))
+  ignore(load_error("qubit q; box { duration d = 1s; } delay[d] q;"))
+}

@@ -145,6 +145,10 @@ fn[Q] scan_instructions(
           scan(child.operation())
         }
       }
+      ControlFlow(Box(block)) =>
+        for child in block.body() {
+          scan(child.operation())
+        }
       ControlFlow(ForLoop(block)) if block.count() > 0 =>
         for child in block.body() {
           scan(child.operation())
@@ -345,6 +349,17 @@ fn[Q : @circuit.Qid] write_body(
         measured = after_true.filter((bit, key) => {
           measured.get(bit) == Some(key)
         })
+        lines.push(indent + "}")
+      }
+      ControlFlow(Box(block)) => {
+        let label = match block.duration() {
+          Some(d) => "box[\{d}]"
+          None => "box"
+        }
+        lines.push(indent + label + " {")
+        for child in block.body() {
+          write(child, child.operation(), index, indent + "  ")
+        }
         lines.push(indent + "}")
       }
       ControlFlow(Break | Continue) => {

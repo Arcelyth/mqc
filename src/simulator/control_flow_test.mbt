@@ -93,3 +93,25 @@ test "while_loop reports a condition still true at the bound" {
     assert_true(result is Err(@states.StateError::IterationLimit(1)))
   }
 }
+
+///|
+test "a break inside a box reaches the enclosing loop and pads skipped measurements" {
+  let q = @circuit.QubitId(0U)
+  let measure = @circuit.measure([q])
+  let stop = @circuit.Instruction::new(ControlFlow(Break), [])
+  let body = @circuit.Circuit::from_op([measure, stop, measure])
+  let loop_body = @circuit.Circuit::new([])
+  loop_body.box(body)
+  let circuit = @circuit.Circuit::new([q])
+  circuit.for_loop(2, loop_body)
+  circuit.append(measure)
+  let expected = [0, -1, -1, -1, 0]
+  assert_eq(
+    @simulator.StateVectorSimulator::new().run(circuit).records.to_array(),
+    expected,
+  )
+  assert_eq(
+    @simulator.DensityMatrixSimulator::new().run(circuit).records.to_array(),
+    expected,
+  )
+}

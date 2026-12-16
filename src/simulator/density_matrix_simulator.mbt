@@ -103,7 +103,11 @@ fn density_terminal_probabilities(
   instructions : ArrayView[@circuit.Instruction[Int32]],
 ) -> Array[Double] raise {
   let state = DensityMatrixState::new(dimensions, seed=0UL)
-  for instruction in @circuit.expand_counted_loops(instructions.iter()) {
+  for
+    instruction in @circuit.expand_counted_loops(
+      instructions.iter(),
+      expand_boxes=true,
+    ) {
     if !(instruction.operation() is Measure(_)) {
       state.apply(instruction)
     }
