@@ -15,36 +15,52 @@ pub(all) struct Register {
 }
 
 ///|
-/// A register operand is either the entire register or one selected wire.
-pub(all) struct Selection {
-  register : Register
-  /// A scalar or indexed operand has a fixed index across broadcast lanes.
-  index : Int32?
+pub(all) enum Selection {
+  // q
+  Whole(Register)
+  // q[2]
+  Single(Register, Int32)
+  // q[{2,0}]
+  View(ReadOnlyArray[(Register, Int32)])
+}
+
+///|
+pub fn Selection::kind(self : Selection) -> WireKind {
+  let (r, _) = self.at(0)
+  r.kind
 }
 
 ///|
 pub fn Selection::width(self : Selection) -> Int32 {
-  if self.index is Some(_) {
-    1
-  } else {
-    self.register.size
+  match self {
+    Whole(r) => r.size
+    Single(_, _) => 1
+    View(items) => items.length()
   }
 }
 
 ///|
-/// Resolves a broadcast lane to a wire ID.
-pub fn Selection::wire(self : Selection, lane : Int32) -> Int32 {
-  self.register.base + self.index.unwrap_or(lane)
+pub fn Selection::at(self : Selection, lane : Int32) -> (Register, Int32) {
+  match self {
+    Whole(r) => (r, lane)
+    Single(r, i) => (r, i)
+    View(items) => items[lane]
+  }
 }
 
 ///|
-/// Builds a measurement key such as `flag` or `c[0]`.
+pub fn Selection::wire(self : Selection, lane : Int32) -> Int32 {
+  let (r, i) = self.at(lane)
+  r.base + i
+}
+
+///|
 pub fn Selection::key(self : Selection, lane : Int32) -> String {
-  let name = self.register.name
-  if self.register.scalar {
-    name
+  let (r, i) = self.at(lane)
+  if r.scalar {
+    r.name
   } else {
-    "\{name}[\{self.index.unwrap_or(lane)}]"
+    "\{r.name}[\{i}]"
   }
 }
 
@@ -68,7 +84,7 @@ pub fn broadcast_width(
 ) -> Int32 raise BuildError {
   let mut width = None
   for operand in operands {
-    if operand.index is None {
+    if !(operand is Single(_, _)) {
       let n = operand.width()
       guard width.unwrap_or(n) == n else {
         raise Invalid(span, "register operands must have equal widths")

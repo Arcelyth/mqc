@@ -88,6 +88,7 @@ pub(all) enum BinaryOp {
 
 pub(all) enum Binding {
   Wires(@builder.Register)
+  Alias(@builder.Selection)
   Gate(@builder.CircuitGate)
   Constant(@builder.NumberValue)
 }

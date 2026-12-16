@@ -73,7 +73,7 @@ pub(all) enum CircuitGateBody {
 }
 
 pub(all) enum GateFormal {
-  Qubit(Int32)
+  Qubit(Selection)
   Angle(Int32)
 }
 
@@ -126,11 +126,14 @@ pub(all) struct ResolvedCall {
 }
 pub fn ResolvedCall::expand(Self, Int32, Budget) -> Array[GateStep] raise BuildError
 
-pub(all) struct Selection {
-  register : Register
-  index : Int32?
+pub(all) enum Selection {
+  Whole(Register)
+  Single(Register, Int32)
+  View(ReadOnlyArray[(Register, Int32)])
 }
+pub fn Selection::at(Self, Int32) -> (Register, Int32)
 pub fn Selection::key(Self, Int32) -> String
+pub fn Selection::kind(Self) -> WireKind
 pub fn Selection::width(Self) -> Int32
 pub fn Selection::wire(Self, Int32) -> Int32
 

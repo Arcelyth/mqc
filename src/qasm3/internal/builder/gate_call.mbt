@@ -28,7 +28,7 @@ pub(all) struct GateStep {
 
 ///|
 pub(all) enum GateFormal {
-  Qubit(Int32)
+  Qubit(Selection)
   Angle(Int32)
 }
 

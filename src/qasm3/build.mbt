@@ -29,6 +29,7 @@ pub fn loads(
 ///|
 pub(all) enum Binding {
   Wires(Register)
+  Alias(Selection)
   Gate(CircuitGate)
   Constant(NumberValue)
 }
@@ -164,6 +165,8 @@ fn Builder::statement(
       b.declare_symbol(name, Constant({ value: param.expr(), integer: false, }))
     }
     Constant(ty, name, init) => b.declare_constant(ty, name, init)
+    Alias(name, parts) =>
+      b.declare_symbol(name, Alias(b.resolve_alias(name, parts)))
     GateDef(def) => b.define_gate(def)
     _ => b.operation(stmt)
   }
@@ -187,28 +190,16 @@ fn Builder::operation(
       b.measure(source, target.map(t => b.select(t.value, Classical)))
     Reset(source) => b.reset(source)
     Barrier(operands) => {
-      let wires = Map([])
-      if operands.is_empty() {
-        for i in 0..<b.nq {
-          wires[@builder.qubit_id(i)] = ()
-        }
-      }
-      for operand in operands {
-        let selected = b.operand(operand)
-        for lane in 0..<selected.width() {
-          wires[@builder.qubit_id(selected.wire(lane))] = ()
-        }
-      }
+      let wires = b.barrier_wires(operands, b.nq)
       if !wires.is_empty() {
         b.budget.reserve(1, stmt.span.source_range())
-        b.emit(Barrier, wires.keys().collect(), stmt.span)
+        b.emit(Barrier, wires.map(@builder.qubit_id), stmt.span)
       }
     }
     GateCall(call) => b.apply(call)
-    Scope(stmts) =>
-      for child in stmts {
-        b.operation(child)
-      }
+    Scope(stmts) => b.scope(stmts)
+    // An unbraced branch or loop can consist of just one alias declaration.
+    Alias(name, parts) => ignore(b.resolve_alias(name, parts))
     Break | Continue => {
       guard b.in_loop else {
         raise stmt.span.build_error("loop jump outside a loop")
@@ -257,48 +248,10 @@ fn Builder::register(
   } else {
     b.nc += size
   }
-  { register: r, index: if r.scalar { Some(0) } else { None }, }
-}
-
-///|
-fn Builder::select(
-  b : Builder,
-  ref_ : LValue,
-  kind : WireKind,
-) -> Selection raise BuildError {
-  let name = ref_.name
-  guard b.symbols.get(name.value.to_owned()) is Some(Wires(r)) && r.kind == kind else {
-    let expected = if kind == Quantum { "qubit" } else { "bit" }
-    raise name.span.build_error(
-      "expected a \{expected} operand, found '\{name.value}'",
-    )
-  }
-  let index = match ref_.indices {
-    [] => if r.scalar { Some(0) } else { None }
-    [{ value: Items([Single(expr)]), .. }] => {
-      guard !r.scalar else {
-        raise expr.span.build_error("cannot index a scalar wire")
-      }
-      let i = b.integer(expr)
-      guard i >= 0 && i < r.size else {
-        raise expr.span.build_error("wire index out of bounds")
-      }
-      Some(i)
-    }
-    [index, ..] => raise index.span.build_error("expected one wire index")
-  }
-  { register: r, index, }
-}
-
-///|
-fn Builder::operand(
-  b : Builder,
-  operand : Spanned[Operand],
-) -> Selection raise BuildError {
-  match operand.value {
-    Register(r) => b.select(r, Quantum)
-    Hardware(_) =>
-      raise operand.span.build_error("hardware qubits are unsupported")
+  if r.scalar {
+    Single(r, 0)
+  } else {
+    Whole(r)
   }
 }
 
@@ -573,51 +526,54 @@ fn formal_names(
 }
 
 ///|
-fn local_operand(
-  operand : Spanned[Operand],
-  formals : Map[String, GateFormal],
-) -> Int32 raise BuildError {
-  guard operand.value is Register({ name, indices: [], }) &&
-    formals.get(name.value.to_owned()) is Some(Qubit(i)) else {
-    raise operand.span.build_error("expected a qubit parameter of this gate")
-  }
-  i
-}
-
-///|
 fn Builder::define_gate(
   b : Builder,
   def : GateDefinition,
 ) -> Unit raise BuildError {
   let formals = Map([])
   formal_names(def.parameters, formals, i => Angle(i))
-  formal_names(def.qubits, formals, i => Qubit(i))
+  formal_names(def.qubits, formals, i => {
+    let wire : Register = {
+      name: def.qubits[i].value.to_owned(),
+      kind: Quantum,
+      base: i,
+      size: 1,
+      scalar: true,
+    }
+    Qubit(Single(wire, 0))
+  })
   let body : Array[@builder.BodyCall] = []
   for stmt in def.body.value {
     match stmt.value {
       GateCall(app) => {
         let call = b.resolve_call(app, formals)
-        let operands = app.operands.map(o => local_operand(o, formals))
-        @builder.distinct(operands, call.span)
-        body.push(Apply(call, operands))
+        let operands = app.operands.map(o => b.operand(o, formals~))
+        let lanes = @builder.broadcast_width(operands, call.span)
+        for lane in 0..<lanes {
+          let ids = operands.map(o => o.wire(lane))
+          @builder.distinct(ids, call.span)
+          body.push(Apply(call, ids))
+        }
+      }
+      Alias(name, parts) => {
+        let key = name.value.to_owned()
+        guard !formals.contains(key) &&
+          @builder.math_constant(name.value) is None else {
+          raise name.span.build_error(
+            "duplicate or reserved gate parameter '\{key}'",
+          )
+        }
+        formals[key] = Qubit(b.resolve_alias(name, parts, formals~))
       }
       Barrier(operands) => {
-        let wires = Map([])
-        if operands.is_empty() {
-          for i in 0..<def.qubits.length() {
-            wires[i] = ()
-          }
-        }
-        for o in operands {
-          wires[local_operand(o, formals)] = ()
-        }
+        let wires = b.barrier_wires(operands, def.qubits.length(), formals~)
         if !wires.is_empty() {
-          body.push(Barrier(wires.keys().collect(), stmt.span.source_range()))
+          body.push(Barrier(wires, stmt.span.source_range()))
         }
       }
       _ =>
         raise stmt.span.build_error(
-          "expected a gate call or barrier in a gate body",
+          "expected a gate call, alias or barrier in a gate body",
         )
     }
   }
@@ -707,20 +663,6 @@ fn phase_sum(terms : ArrayView[@circuit.ParamExpr]) -> @circuit.ParamExpr {
 }
 
 ///|
-fn Builder::condition_bits(
-  b : Builder,
-  expr : Spanned[Expr],
-) -> Selection raise BuildError {
-  let (name, indices) = match expr.value {
-    Identifier(name) => (Spanned::{ value: name, span: expr.span, }, [])
-    Index({ value: Identifier(name), span, }, idx) =>
-      ({ value: name, span, }, [idx])
-    _ => raise expr.span.build_error("expected a classical bit or register")
-  }
-  b.select({ name, indices, }, Classical)
-}
-
-///|
 fn Builder::predicate(
   b : Builder,
   expr : Spanned[Expr],
@@ -745,7 +687,7 @@ fn Builder::predicate(
         b.predicate(r, depth + 1),
       )
     Binary(op, l, r) if op.value is (Equal | NotEqual) => {
-      let bits = b.condition_bits(l)
+      let bits = b.select(wire_ref(l), Classical)
       let value = b.integer(r)
       guard value >= 0 else {
         raise r.span.build_error("expected a nonnegative bit value")
@@ -760,7 +702,7 @@ fn Builder::predicate(
         @circuit.MeasurementCondition::Not(condition)
       }
     }
-    _ => BitTest::{ bits: b.condition_bits(expr), expected: None, }
+    _ => BitTest::{ bits: b.select(wire_ref(expr), Classical), expected: None, }
   }
 }
 
@@ -959,4 +901,228 @@ fn Builder::append_block(
     e => raise span.build_error(@debug.to_string(e))
   }
   b.ops.push_iter(wrapper.instructions())
+}
+
+///|
+/// Restore any names shadowed by aliases when leaving the block.
+fn Builder::scope(
+  b : Builder,
+  stmts : Array[Spanned[Stmt]],
+) -> Unit raise BuildError {
+  let previous = Map([])
+  for stmt in stmts {
+    if stmt.value is Alias(name, parts) {
+      let key = name.value.to_owned()
+      guard !previous.contains(key) &&
+        @builder.math_constant(name.value) is None else {
+        raise name.span.build_error("'\{key}' is already declared")
+      }
+      previous[key] = b.symbols.get(key)
+      b.symbols[key] = Alias(b.resolve_alias(name, parts))
+    } else {
+      b.operation(stmt)
+    }
+  }
+  for key, old in previous {
+    if old is Some(value) {
+      b.symbols[key] = value
+    } else {
+      b.symbols.remove(key)
+    }
+  }
+}
+
+///|
+fn wire_ref(expr : Spanned[Expr]) -> LValue raise BuildError {
+  let indices = []
+  let mut base = expr
+  for ;; {
+    match base.value {
+      Group(inner) => base = inner
+      Index(inner, idx) => {
+        indices.push(idx)
+        base = inner
+      }
+      Identifier(value) =>
+        return { name: { value, span: base.span, }, indices: indices.rev(), }
+      _ => raise base.span.build_error("expected a declared wire or register")
+    }
+  }
+}
+
+///|
+fn Builder::resolve_alias(
+  b : Builder,
+  name : Spanned[StringView],
+  parts : Array[Spanned[Expr]],
+  formals~ : Map[String, GateFormal] = {},
+) -> Selection raise BuildError {
+  guard !parts.is_empty() else { raise name.span.build_error("empty alias") }
+  if parts is [part] {
+    return b.resolve_wires(wire_ref(part), formals)
+  }
+  let mut kind : WireKind? = None
+  let seen = Map([])
+  let items = []
+  for part in parts {
+    let selected = b.resolve_wires(wire_ref(part), formals)
+    let current = selected.kind()
+    guard kind is None || kind == Some(current) else {
+      raise part.span.build_error(
+        "cannot concatenate qubits and classical bits",
+      )
+    }
+    kind = Some(current)
+    for lane in 0..<selected.width() {
+      let id = selected.wire(lane)
+      guard !seen.contains(id) else {
+        raise part.span.build_error("duplicate wire in alias")
+      }
+      seen[id] = ()
+      items.push(selected.at(lane))
+    }
+  }
+  View(ReadOnlyArray::from_array(items))
+}
+
+///|
+fn Builder::resolve_wires(
+  b : Builder,
+  ref_ : LValue,
+  formals : Map[String, GateFormal],
+) -> Selection raise BuildError {
+  let key = ref_.name.value.to_owned()
+  let mut selected : Selection = if !formals.is_empty() {
+    guard formals.get(key) is Some(Qubit(q)) else {
+      raise ref_.name.span.build_error(
+        "expected a qubit parameter of this gate",
+      )
+    }
+    q
+  } else {
+    match b.symbols.get(key) {
+      Some(Wires(r)) => if r.scalar { Single(r, 0) } else { Whole(r) }
+      Some(Alias(a)) => a
+      _ => raise ref_.name.span.build_error("unknown wire '\{key}'")
+    }
+  }
+  for idx in ref_.indices {
+    selected = b.slice(selected, idx, formals)
+  }
+  selected
+}
+
+///|
+fn Builder::select(
+  b : Builder,
+  ref_ : LValue,
+  kind : WireKind,
+  formals~ : Map[String, GateFormal] = {},
+) -> Selection raise BuildError {
+  let selected = b.resolve_wires(ref_, formals)
+  guard selected.kind() == kind else {
+    let expected = if kind == Quantum { "qubit" } else { "bit" }
+    raise ref_.name.span.build_error(
+      "expected a \{expected} operand, found '\{ref_.name.value}'",
+    )
+  }
+  selected
+}
+
+///|
+fn Builder::operand(
+  b : Builder,
+  operand : Spanned[Operand],
+  formals~ : Map[String, GateFormal] = {},
+) -> Selection raise BuildError {
+  match operand.value {
+    Register(r) => b.select(r, Quantum, formals~)
+    Hardware(_) =>
+      raise operand.span.build_error("hardware qubits are unsupported")
+  }
+}
+
+///|
+fn Builder::barrier_wires(
+  b : Builder,
+  operands : Array[Spanned[Operand]],
+  count : Int32,
+  formals~ : Map[String, GateFormal] = {},
+) -> Array[Int32] raise BuildError {
+  if operands.is_empty() {
+    return Array::makei(count, i => i)
+  }
+  let wires = Map([])
+  for operand in operands {
+    let selected = b.operand(operand, formals~)
+    for lane in 0..<selected.width() {
+      wires[selected.wire(lane)] = ()
+    }
+  }
+  wires.keys().collect()
+}
+
+///|
+fn Builder::slice(
+  b : Builder,
+  source : Selection,
+  idx : Spanned[IndexList],
+  formals : Map[String, GateFormal],
+) -> Selection raise BuildError {
+  guard !(source is Single(_, _)) else {
+    raise idx.span.build_error("cannot index a scalar wire")
+  }
+  let n = source.width()
+  fn index(e : Spanned[Expr]) -> Int32 raise BuildError {
+    let i = b.integer(e, formals~)
+    guard i >= -n && i < n else {
+      raise e.span.build_error("wire index out of bounds")
+    }
+    if i < 0 {
+      n + i
+    } else {
+      i
+    }
+  }
+  match idx.value {
+    Items([Single(e)]) => {
+      let (r, i) = source.at(index(e))
+      Single(r, i)
+    }
+    Set(es) => {
+      let seen = Map([])
+      for e in es {
+        let i = index(e)
+        guard !seen.contains(i) else {
+          raise e.span.build_error("duplicate wire index")
+        }
+        seen[i] = ()
+      }
+      guard !seen.is_empty() else {
+        raise idx.span.build_error("empty wire selection")
+      }
+      View(
+        ReadOnlyArray::from_array(seen.keys().map(i => source.at(i)).collect()),
+      )
+    }
+    Items([Range({ value: bounds, .. })]) => {
+      let step = bounds.step.map(e => b.integer(e, formals~)).unwrap_or(1)
+      guard step != 0 else { raise idx.span.build_error("zero slice step") }
+      let start = bounds.start
+        .map(index)
+        .unwrap_or(if step > 0 { 0 } else { n - 1 })
+      let stop = bounds.stop
+        .map(index)
+        .unwrap_or(if step > 0 { n - 1 } else { 0 })
+      guard (step > 0 && start <= stop) || (step < 0 && start >= stop) else {
+        raise idx.span.build_error("empty wire selection")
+      }
+      if start == 0 && stop == n - 1 && step == 1 {
+        return source
+      }
+      let count = (stop - start) / step + 1
+      View(ReadOnlyArray::makei(count, i => source.at(start + i * step)))
+    }
+    _ => raise idx.span.build_error("expected a one-dimensional wire selection")
+  }
 }

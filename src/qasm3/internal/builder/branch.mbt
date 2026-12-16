@@ -29,15 +29,41 @@ pub impl @circuit.Condition for BitTest with fn evaluate(self, record) {
 ///|
 pub impl @circuit.Condition for BitTest with fn expression(self) {
   let bits = self.bits
-  if bits.index is Some(_) {
+  if bits is Whole(r) {
+    let ids = ReadOnlyArray::makei(bits.width(), i => clbit_id(bits.wire(i)))
+    return Some(
+      Register(r.name, ids, self.expected.map(@bigint.BigInt::from_int)),
+    )
+  }
+  if bits.width() == 1 {
     return Some(Bit(clbit_id(bits.wire(0)), self.expected))
   }
-  let ids = ReadOnlyArray::makei(bits.width(), i => clbit_id(bits.wire(i)))
-  Some(
-    Register(
-      bits.register.name,
-      ids,
-      self.expected.map(@bigint.BigInt::from_int),
-    ),
-  )
+  // A slice can span multiple registers. Compare its original bits in alias order.
+  fn compare_bits(lo : Int32, hi : Int32) -> &@circuit.Condition {
+    if hi - lo == 1 {
+      let (r, i) = bits.at(lo)
+      let expected = self.expected.map(v => {
+        let shifted = if lo >= 31 { 0 } else { v >> lo }
+        if hi == bits.width() {
+          shifted
+        } else {
+          shifted & 1
+        }
+      })
+      return BitTest::{ bits: Single(r, i), expected, }
+    }
+    let mid = lo + (hi - lo) / 2
+    if self.expected is Some(_) {
+      @circuit.MeasurementCondition::And(
+        compare_bits(lo, mid),
+        compare_bits(mid, hi),
+      )
+    } else {
+      @circuit.MeasurementCondition::Or(
+        compare_bits(lo, mid),
+        compare_bits(mid, hi),
+      )
+    }
+  }
+  compare_bits(0, bits.width()).expression()
 }
