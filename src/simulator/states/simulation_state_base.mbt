@@ -93,12 +93,14 @@ fn SimulationStateBase::run_body(
       ControlFlow(Break) => Some(@circuit.ControlFlow::Break)
       ControlFlow(Continue) => Some(@circuit.ControlFlow::Continue)
       ControlFlow(Box(block)) => self.run_body(block.body(), apply)
-      ControlFlow(IfElse(branch)) => {
-        let start = self.history.digits.length()
-        let result = self.run_body(branch.select(self.history), apply)
-        self.history.pad(start, child.record_width())
-        result
-      }
+      ControlFlow(IfElse(branch)) =>
+        self.run_branch(
+          branch.select(self.history),
+          child.record_width(),
+          apply,
+        )
+      ControlFlow(Switch(block)) =>
+        self.run_branch(block.select(self.history), child.record_width(), apply)
       _ => {
         apply(child)
         None
@@ -112,6 +114,20 @@ fn SimulationStateBase::run_body(
     }
   }
   None
+}
+
+///|
+/// Reserve the full branch width even when a jump ends the selected body early.
+fn SimulationStateBase::run_branch(
+  self : SimulationStateBase,
+  body : Iter[@circuit.Instruction[Int32]],
+  width : Int32,
+  apply : (@circuit.Instruction[Int32]) -> Unit raise,
+) -> @circuit.ControlFlow[Int32]? raise {
+  let start = self.history.digits.length()
+  let jump = self.run_body(body, apply)
+  self.history.pad(start, width)
+  jump
 }
 
 ///|
@@ -144,6 +160,10 @@ fn SimulationStateBase::dispatch(
         }
       }
     }
+    ControlFlow(Switch(block)) =>
+      if self.run_body(block.select(self.history), apply) is Some(_) {
+        raise StateError::InvalidState("loop jump outside a loop")
+      }
     ControlFlow(IfElse(branch)) =>
       if self.run_body(branch.select(self.history), apply) is Some(_) {
         raise StateError::InvalidState("loop jump outside a loop")

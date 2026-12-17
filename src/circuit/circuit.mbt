@@ -142,6 +142,7 @@ pub fn[Q] Circuit::operations(self : Circuit[Q]) -> Iter[Instruction[Q]] {
         Break
         | Continue
         | IfElse(_)
+        | Switch(_)
         | ForLoop(_)
         | WhileLoop(_)
         | Box(_),
@@ -315,6 +316,15 @@ fn[Q : Qid] Circuit::noisy_body(
           self.noisy_body(block.body(), instruction.targets(), model),
           duration?=block.duration,
         )
+      ControlFlow(Switch(block)) => {
+        let cases = block.cases.map(pair => {
+          (pair.0[:].to_owned(), self.noisy_body(pair.1.iter(), [], model))
+        })
+        let default = block
+          .default()
+          .map(body => self.noisy_body(body, [], model))
+        result.switch(block.target, cases, default?)
+      }
       ControlFlow(IfElse(branch)) =>
         result.if_else(
           branch.condition,
@@ -397,6 +407,8 @@ fn[Q : Qid] adjoint_body(
     match instruction.operation {
       ControlFlow(WhileLoop(_)) =>
         raise InvalidGate("while_loop has no circuit adjoint")
+      ControlFlow(Switch(_)) =>
+        raise InvalidGate("switch has no circuit adjoint")
       ControlFlow(IfElse(_)) =>
         raise InvalidGate("if_else has no circuit adjoint")
       ControlFlow(ForLoop(block)) =>
@@ -481,6 +493,12 @@ pub impl[Q : Qid + Show] Show for Circuit[Q] with fn output(self, logger) {
         for row in rows {
           row.write_string("repeat \{block.count}───")
         }
+      ControlFlow(Switch(block)) => {
+        let label = "switch " + block.target.name()
+        for row in rows {
+          row.write_string(label + "───")
+        }
+      }
       ControlFlow(IfElse(branch)) => {
         let label = "if " + branch.condition.name()
         for row in rows {
@@ -556,6 +574,32 @@ pub fn[Q : Qid] Circuit::if_else(
   self.append_block(qubits, clbits, IfElse(branch))
   self.include_registers(on_true)
   self.include_registers(on_false)
+}
+
+///|
+/// Append a switch that executes at most one body. Each label must be unique.
+/// If no label matches, execute the optional default body.
+pub fn[Q : Qid] Circuit::switch(
+  self : Circuit[Q],
+  target : &IntExpr,
+  cases : Array[(Array[Int32], Circuit[Q])],
+  default? : Circuit[Q],
+) -> Unit raise CircuitError {
+  let block = Switch::new(target, cases, default)
+  let branches = cases.map(pair => pair.1)
+  if default is Some(body) {
+    branches.push(body)
+  }
+  let qubits = Registry::new([]).with_targets(
+    branches.iter().map(c => c.qubits.items[:]),
+  )
+  let clbits = Registry::new([]).with_ids(
+    branches.iter().flat_map(c => c.clbits.items.iter()),
+  )
+  self.append_block(qubits, clbits, Switch(block))
+  for body in branches {
+    self.include_registers(body)
+  }
 }
 
 ///|

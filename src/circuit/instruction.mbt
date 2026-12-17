@@ -113,6 +113,7 @@ pub fn[Q] Instruction::when(
       Break
       | Continue
       | IfElse(_)
+      | Switch(_)
       | ForLoop(_)
       | WhileLoop(_)
       | Box(_),
@@ -208,6 +209,7 @@ pub fn[Q] Instruction::record_width(self : Instruction[Q]) -> Int32 {
     ControlFlow(WhileLoop(block)) => block.width
     ControlFlow(ForLoop(block)) => block.width
     ControlFlow(IfElse(branch)) => branch.width
+    ControlFlow(Switch(block)) => block.width
     Measure(_) => self.qubits.length()
     Barrier
     | Delay(_)
@@ -255,6 +257,7 @@ pub fn[Q] Instruction::jumps(self : Instruction[Q]) -> Bool {
   match self.operation {
     ControlFlow(Break | Continue) => true
     ControlFlow(Box(block)) => block.body().any(i => i.jumps())
+    ControlFlow(Switch(block)) => block.instructions().any(i => i.jumps())
     ControlFlow(IfElse(branch)) =>
       branch.on_true().concat(branch.on_false()).any(i => i.jumps())
     _ => false

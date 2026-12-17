@@ -4,6 +4,7 @@ pub(all) enum ControlFlow[Q] {
   Continue
   Guarded(&Condition, Operation[Q])
   IfElse(IfElse[Q])
+  Switch(Switch[Q])
   ForLoop(ForLoop[Q])
   WhileLoop(WhileLoop[Q])
   Box(Box[Q])
@@ -67,6 +68,115 @@ pub fn[Q] IfElse::on_true(self : IfElse[Q]) -> Iter[Instruction[Q]] {
 ///|
 pub fn[Q] IfElse::on_false(self : IfElse[Q]) -> Iter[Instruction[Q]] {
   self.on_false.iter()
+}
+
+///|
+/// Each group of labels shares one captured body. The lookup table maps
+/// each label to its case so selection takes one lookup per shot.
+struct Switch[Q] {
+  target : &IntExpr
+  cases : Array[(ReadOnlyArray[Int32], Array[Instruction[Q]])]
+  default : Array[Instruction[Q]]?
+  lookup : Map[Int32, Int32]
+  names : Array[String]
+  width : Int32
+}
+
+///|
+fn[Q] Switch::new(
+  target : &IntExpr,
+  cases : Array[(Array[Int32], Circuit[Q])],
+  default : Circuit[Q]?,
+) -> Switch[Q] raise CircuitError {
+  guard !cases.is_empty() else {
+    raise InvalidCondition("switch requires at least one case")
+  }
+  let lookup = Map([])
+  let mut width = 0
+  fn capture(body : Circuit[Q]) -> Array[Instruction[Q]] raise CircuitError {
+    width = width.max(body.record_width())
+    body.execution_instructions().collect()
+  }
+  let captured = cases.mapi((i, pair) => {
+    let (labels, body) = pair
+    guard !labels.is_empty() else {
+      raise InvalidCondition("switch case needs a label")
+    }
+    for label in labels {
+      guard !lookup.contains(label) else {
+        raise InvalidCondition("duplicate switch label \{label}")
+      }
+      lookup[label] = i
+    }
+    (ReadOnlyArray::from_array(labels[:]), capture(body))
+  })
+  let fallback = default.map(capture)
+  let names = instruction_parameter_names(
+    switch_instructions(captured, fallback),
+  )
+  { target, cases: captured, default: fallback, lookup, names, width, }
+}
+
+///|
+pub fn[Q] Switch::target(self : Switch[Q]) -> &IntExpr {
+  self.target
+}
+
+///|
+/// Visit the case labels and their instructions in declaration order.
+pub fn[Q] Switch::cases(
+  self : Switch[Q],
+) -> Iter[(ReadOnlyArray[Int32], Iter[Instruction[Q]])] {
+  self.cases.iter().map(pair => (pair.0, pair.1.iter()))
+}
+
+///|
+pub fn[Q] Switch::default(self : Switch[Q]) -> Iter[Instruction[Q]]? {
+  self.default.map(body => body.iter())
+}
+
+///|
+/// Read the selector once. An unmatched value without a default does nothing.
+pub fn[Q] Switch::select(
+  self : Switch[Q],
+  record : &MeasurementRecord,
+) -> Iter[Instruction[Q]] raise CircuitError {
+  match self.lookup.get(self.target.evaluate(record)) {
+    Some(i) => self.cases[i].1.iter()
+    None => self.default().unwrap_or_else(() => Iter::empty())
+  }
+}
+
+///|
+fn[Q] Switch::instructions(self : Switch[Q]) -> Iter[Instruction[Q]] {
+  switch_instructions(self.cases, self.default)
+}
+
+///|
+fn[Q] switch_instructions(
+  cases : Array[(ReadOnlyArray[Int32], Array[Instruction[Q]])],
+  default : Array[Instruction[Q]]?,
+) -> Iter[Instruction[Q]] {
+  let ops = cases.iter().flat_map(pair => pair.1.iter())
+  match default {
+    Some(body) => ops.concat(body.iter())
+    None => ops
+  }
+}
+
+///|
+fn[Q, R] Switch::map_bodies(
+  self : Switch[Q],
+  f : (Array[Instruction[Q]]) -> Array[Instruction[R]] raise?,
+) -> Switch[R] raise? {
+  {
+    target: self.target,
+    cases: self.cases.map(pair => (pair.0, f(pair.1))),
+    default: self.default.map(f),
+    lookup: self.lookup,
+    names: self.names,
+    width: self.width,
+  }
 }
 
 ///|
@@ -139,6 +249,7 @@ pub fn[Q] ControlFlow::name(self : ControlFlow[Q]) -> String {
     Continue => "continue"
     Guarded(condition, inner) => inner.name() + " when " + condition.name()
     IfElse(_) => "if_else"
+    Switch(_) => "switch"
     ForLoop(_) => "for_loop"
     WhileLoop(_) => "while_loop"
     Box(_) => "box"
@@ -154,6 +265,8 @@ fn[Q, R] ControlFlow::map_wires(
     Break => Break
     Continue => Continue
     Guarded(condition, inner) => Guarded(condition, inner.map_wires(map))
+    Switch(block) =>
+      Switch(block.map_bodies(body => map_instructions(body, map)))
     IfElse(branch) =>
       IfElse({
         condition: branch.condition,
@@ -196,6 +309,13 @@ fn[Q] ControlFlow::assign_parameters(
     Break | Continue => self
     Guarded(condition, inner) =>
       Guarded(condition, inner.assign_parameters(bindings))
+    Switch(block) => {
+      let bound = block.map_bodies(body => assign_instructions(body, bindings))
+      Switch({
+        ..bound,
+        names: instruction_parameter_names(bound.instructions()),
+      })
+    }
     IfElse(branch) => {
       let on_true = assign_instructions(branch.on_true, bindings)
       let on_false = assign_instructions(branch.on_false, bindings)

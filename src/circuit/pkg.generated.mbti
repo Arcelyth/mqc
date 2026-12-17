@@ -70,6 +70,7 @@ pub fn[Q] Circuit::qids(Self[Q]) -> Array[Q]
 pub fn[Q] Circuit::qregs(Self[Q]) -> RegisterData[Q]
 pub fn[Q : Qid, R : Qid] Circuit::remap(Self[Q], (Q) -> R) -> Self[R] raise CircuitError
 pub fn[Q] Circuit::set_global_phase(Self[Q], @parameter.ParamExpr) -> Unit raise @parameter.ParameterError
+pub fn[Q : Qid] Circuit::switch(Self[Q], &IntExpr, Array[(Array[Int32], Self[Q])], default? : Self[Q]) -> Unit raise CircuitError
 pub fn[Q : Qid + Show] Circuit::to_string(Self[Q]) -> String
 pub fn[Q : Qid] Circuit::while_loop(Self[Q], &Condition, Self[Q], max_iterations~ : Int32) -> Unit raise CircuitError
 pub fn[Q : Qid] Circuit::with_noise(Self[Q], &NoiseModel) -> Self[Q] raise CircuitError
@@ -96,6 +97,7 @@ pub(all) enum ControlFlow[Q] {
   Continue
   Guarded(&Condition, Operation[Q])
   IfElse(IfElse[Q])
+  Switch(Switch[Q])
   ForLoop(ForLoop[Q])
   WhileLoop(WhileLoop[Q])
   Box(Box[Q])
@@ -155,6 +157,11 @@ pub(all) enum MeasurementCondition {
 pub fn MeasurementCondition::evaluate(Self, &MeasurementRecord) -> Bool raise CircuitError
 pub fn MeasurementCondition::name(Self) -> String
 pub impl Condition for MeasurementCondition
+
+pub(all) struct MeasurementValue(String)
+pub fn MeasurementValue::evaluate(Self, &MeasurementRecord) -> Int32 raise CircuitError
+pub fn MeasurementValue::name(Self) -> String
+pub impl IntExpr for MeasurementValue
 
 pub(all) enum Operation[Q] {
   Barrier
@@ -230,6 +237,12 @@ pub fn[I] Registry::len(Self[I]) -> Int32
 pub fn[I : Qid] Registry::merge(Self[I], Self[I]) -> Self[I] raise CircuitError
 pub fn[I : Id] Registry::new(Array[I]) -> Self[I] raise CircuitError
 
+type Switch[Q]
+pub fn[Q] Switch::cases(Self[Q]) -> Iter[(ReadOnlyArray[Int32], Iter[Instruction[Q]])]
+pub fn[Q] Switch::default(Self[Q]) -> Iter[Instruction[Q]]?
+pub fn[Q] Switch::select(Self[Q], &MeasurementRecord) -> Iter[Instruction[Q]] raise CircuitError
+pub fn[Q] Switch::target(Self[Q]) -> &IntExpr
+
 type WhileLoop[Q]
 pub fn[Q] WhileLoop::body(Self[Q]) -> Iter[Instruction[Q]]
 pub fn[Q] WhileLoop::condition(Self[Q]) -> &Condition
@@ -258,6 +271,11 @@ pub(open) trait Condition {
 pub(open) trait Id : Eq + Hash {
   fn name(Self) -> String
   fn id(Self) -> UInt32
+}
+
+pub(open) trait IntExpr {
+  fn evaluate(Self, &MeasurementRecord) -> Int32 raise CircuitError
+  fn name(Self) -> String = _
 }
 
 pub(open) trait MeasurementRecord {

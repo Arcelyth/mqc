@@ -227,3 +227,65 @@ test "box captures the body and preserves its duration through binding and remap
   assert_eq(angle.to_angle(), -0.25)
   assert_eq(inst.targets(), [@circuit.QubitId(7U)])
 }
+
+///|
+test "switch rejects empty cases and repeated labels before modifying the circuit" {
+  let circuit = @circuit.Circuit::new([@circuit.QubitId(0U)])
+  let body = @circuit.Circuit::new([@circuit.QubitId(1U)])
+  for groups in [[], [[]], [[2, 2]], [[0, 1], [1]]] {
+    let cases = groups.map(labels => (labels, body))
+    let result = Ok(circuit.switch(@circuit.MeasurementValue("m"), cases)) catch {
+      e => Err(e)
+    }
+    assert_true(result is Err(@circuit.CircuitError::InvalidCondition(_)))
+  }
+  assert_eq(circuit.length(), 0)
+  assert_eq(circuit.qids(), [@circuit.QubitId(0U)])
+}
+
+///|
+test "switch captures labels and binds parameters across cases and default" {
+  let q = @circuit.QubitId(0U)
+  let other = @circuit.QubitId(1U)
+  let theta = @circuit.Parameter::new("theta")
+  let rotation = @gate.Gate::standard(RX(theta.expr()))
+  let body = @circuit.Circuit::from_op([
+    @circuit.Instruction::new(Gate(rotation), [q]),
+  ])
+  let phi = @circuit.Parameter::new("phi")
+  let fallback = @circuit.Circuit::from_op([
+    @circuit.Instruction::new(Gate(@gate.Gate::standard(RY(phi.expr()))), [
+      other,
+    ]),
+  ])
+  let labels = [-1, 2]
+  let circuit = @circuit.Circuit::new([])
+  circuit.switch(
+    @circuit.MeasurementValue("m"),
+    [(labels, body)],
+    default=fallback,
+  )
+  labels[0] = 3
+  body.append(@circuit.measure([other]))
+  assert_eq(circuit.qids(), [q, other])
+  assert_eq(circuit.parameters(), [phi, theta])
+  circuit.bind(Map([(theta, 0.5), (phi, 0.25)]))
+  let mapped = circuit.remap(wire => if wire == q { other } else { q })
+  guard mapped.instructions().next().unwrap().operation()
+    is ControlFlow(Switch(block)) else {
+    fail("expected switch")
+  }
+  let (values, ops) = block.cases().next().unwrap()
+  assert_eq(values[:].to_owned(), [-1, 2])
+  guard ops.collect() is [inst] && inst.gate() is Some(Standard(RX(angle))) else {
+    fail("expected one rotation")
+  }
+  assert_eq(angle.to_angle(), 0.5)
+  assert_eq(inst.targets(), [other])
+  let default = block.default().unwrap().next().unwrap()
+  guard default.gate() is Some(Standard(RY(bound))) else {
+    fail("expected default rotation")
+  }
+  assert_eq(bound.to_angle(), 0.25)
+  assert_eq(default.targets(), [q])
+}

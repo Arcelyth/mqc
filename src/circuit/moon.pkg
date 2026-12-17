@@ -7,4 +7,5 @@ import {
   "moonbitlang/core/immut/hashmap",
   "moonbitlang/core/immut/vector",
   "moonbitlang/core/bigint",
+  "moonbitlang/core/int",
 }

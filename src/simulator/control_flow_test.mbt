@@ -115,3 +115,47 @@ test "a break inside a box reaches the enclosing loop and pads skipped measureme
     expected,
   )
 }
+
+///|
+test "switch selects once even when its case overwrites the measurement" {
+  let q = @circuit.QubitId(0U)
+  let flip = @circuit.Instruction::new(Gate(@gate.Gate::standard(X)), [q])
+  let m = @circuit.measure([q])
+  let target = @circuit.MeasurementValue("m")
+  let circuit = @circuit.Circuit::from_op([m])
+  let change = @circuit.Circuit::from_op([flip, m])
+  let twice = @circuit.Circuit::from_op([m, m])
+  circuit.switch(target, [([2, 0], change), ([1], twice)])
+  circuit.switch(target, [([0], twice)], default=change)
+  circuit.switch(target, [([1], change)])
+  circuit.append(m)
+  let expected = [0, 1, -1, 0, -1, -1, 0]
+  assert_eq(
+    @simulator.StateVectorSimulator::new().run(circuit).records.to_array(),
+    expected,
+  )
+  assert_eq(
+    @simulator.DensityMatrixSimulator::new().run(circuit).records.to_array(),
+    expected,
+  )
+}
+
+///|
+test "switch propagates continue and break to the enclosing loop" {
+  let q = @circuit.QubitId(0U)
+  let flip = @circuit.Instruction::new(Gate(@gate.Gate::standard(X)), [q])
+  let m = @circuit.measure([q])
+  let skip = @circuit.Instruction::new(ControlFlow(Continue), [])
+  let stop = @circuit.Instruction::new(ControlFlow(Break), [])
+  let body = @circuit.Circuit::from_op([flip, m])
+  body.switch(@circuit.MeasurementValue("m"), [
+    ([1], @circuit.Circuit::from_op([skip, m])),
+    ([0], @circuit.Circuit::from_op([m, stop])),
+  ])
+  body.append(m)
+  let circuit = @circuit.Circuit::new([q])
+  circuit.for_loop(3, body)
+  circuit.append(m)
+  let result = @simulator.StateVectorSimulator::new().run(circuit)
+  assert_eq(result.records.to_array(), [1, -1, -1, 0, 0, -1, -1, -1, -1, 0])
+}
