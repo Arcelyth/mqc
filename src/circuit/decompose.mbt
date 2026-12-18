@@ -7,11 +7,17 @@ fn[Q] standard_instruction(
 }
 
 ///|
-/// Decomposes a standard gate into a sequence of standard gate instructions.
-fn[Q] decompose_standard(
+/// Expand a standard gate by one level using the supplied operand labels.
+/// Identity gives an empty sequence. Gates without a rule return None.
+/// Raises TargetCount if the number of labels does not match the gate.
+pub fn[Q] decompose_standard(
   gate : @gate.StandardGate,
   wires : ReadOnlyArray[Q],
-) -> Array[Instruction[Q]]? {
+) -> Array[Instruction[Q]]? raise CircuitError {
+  let count = gate.shape().length()
+  guard wires.length() == count else {
+    raise TargetCount(count, wires.length())
+  }
   let pi = @math.PI
   let a = wires[0]
   let steps = match gate {

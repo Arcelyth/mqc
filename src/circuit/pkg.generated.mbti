@@ -10,6 +10,8 @@ import {
 }
 
 // Values
+pub fn[Q] decompose_standard(@gate.StandardGate, ReadOnlyArray[Q]) -> Array[Instruction[Q]]? raise CircuitError
+
 pub fn expand_counted_loops(Iter[Instruction[Int32]], expand_boxes? : Bool) -> Iter[Instruction[Int32]]
 
 pub fn[Q : Qid] measure(Array[Q], key? : String) -> Instruction[Q] raise

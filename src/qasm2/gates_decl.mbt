@@ -80,11 +80,7 @@ fn GateDecls::lines(self : GateDecls) -> Iter[String] {
     match entry {
       Generated(body) => "gate " + name + body
       Opaque(parameters, wires, _) => {
-        let params = if parameters == 0 {
-          ""
-        } else {
-          "(" + formal_names("p", parameters) + ")"
-        }
+        let params = formal_parameters(parameters)
         "opaque " + name + params + " " + formal_names("q", wires) + ";"
       }
     }
@@ -117,8 +113,14 @@ fn GateDecls::generated_name(
 }
 
 ///|
-fn formal_names(prefix : String, count : Int32) -> String {
-  Int32::until(0, count).map(i => prefix + i.to_string()).join(",")
+fn formal_names(prefix : String, count : Int32, start~ : Int32 = 0) -> String {
+  Int32::until(start, start + count).map(i => prefix + i.to_string()).join(",")
+}
+
+///|
+fn formal_parameters(count : Int32, start~ : Int32 = 0) -> String {
+  guard count > 0 else { return "" }
+  "(" + formal_names("p", count, start~) + ")"
 }
 
 ///|
@@ -175,16 +177,55 @@ fn GateDecls::gate_call(
     }
     return gate.name()
   }
-  let (base, angles, definition) = standard_spelling(g, index)
-  // These spellings use only OpenQASM's built-in U and CX operations.
-  if !(g is (U(_, _, _) | R(_, _) | CX | Swap | DCX | DCXdg)) {
-    self.needs_qelib = true
-  }
-  let name = match definition {
-    Some(tail) => self.generated_name(base, body=tail)
-    None => base
-  }
+  let (name, angles) = self.standard_call(g, index)
   parameterized_call(name, angles[:], index)
+}
+
+///|
+/// Keep a multi-step replacement in one gate call under an if statement.
+/// Pass angles as arguments so calls with different values share a declaration.
+fn GateDecls::standard_call(
+  self : GateDecls,
+  gate : @gate.StandardGate,
+  index : Int32,
+) -> (String, Array[Double]) raise ExportError {
+  if standard_spelling(gate, index) is Some(call) {
+    if !(gate is (U(_, _, _) | CX)) {
+      self.needs_qelib = true
+    }
+    return call
+  }
+  let wires = ReadOnlyArray::makei(gate.shape().length(), i => "q\{i}")
+  let steps = @circuit.decompose_standard(gate, wires) catch { _ => None }
+  guard steps is Some(body) else {
+    raise UnsupportedInstruction(
+      index~,
+      message="cannot export '\{gate.name()}'",
+    )
+  }
+  let angles = []
+  let lines = []
+  for step in body {
+    guard step.operation() is Gate(Standard(child)) else {
+      raise UnsupportedInstruction(index~, message="expected a standard gate")
+    }
+    let targets = step.qubits()
+    if body.length() == 1 && targets == wires {
+      return self.standard_call(child, index)
+    }
+    let (name, values) = self.standard_call(child, index)
+    let params = formal_parameters(values.length(), start=angles.length())
+    angles.append(values)
+    lines.push(name + params + " " + targets.iter().join(",") + ";")
+  }
+  let params = formal_parameters(angles.length())
+  let tail = params +
+    " " +
+    wires.iter().join(",") +
+    " { " +
+    lines.join(" ") +
+    " }"
+  (self.generated_name("mqc_" + gate.name(), body=tail), angles)
 }
 
 ///|

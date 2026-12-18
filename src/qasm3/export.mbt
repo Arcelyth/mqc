@@ -704,7 +704,10 @@ fn write_gate(
   }
   let args = wires[n:]
   match target {
-    Standard(g) => write_standard(g, args, index, emit, stdgates)
+    Standard(g) => {
+      let targets = if n == 0 { wires } else { ReadOnlyArray::from_array(args) }
+      write_standard(g, targets, index, emit, stdgates)
+    }
     Monomial(phases~, ..) if target.arity() == 0 =>
       emit("gphase(" + angle_literal(argument(phases[0])) + ")", "")
     Dense(matrix~, ..) if target.arity() == 1 => {
@@ -755,7 +758,7 @@ fn write_u(
 ///|
 fn write_standard(
   gate : @gate.StandardGate,
-  wires : ArrayView[String],
+  wires : ReadOnlyArray[String],
   index : Int32,
   emit : (String, String) -> Unit,
   stdgates : Bool,
@@ -807,57 +810,25 @@ fn write_standard(
       }
     }
     U(t, p, l) => write_u(t, p, l, 0, args, index, emit)
-    R(t, p) =>
-      write_u(t, p - @math.PI / 2, @math.PI / 2 - p, 0, args, index, emit)
     CU(t, p, l, g) => emit(rotation_call("cu", [t, p, l, g], index), args)
-    ISwap | ISwapDg => {
-      let s = if gate is ISwap { "s" } else { "sdg" }
-      emit(s, wires[0])
-      emit(s, wires[1])
-      emit("cz", args)
-      emit("swap", args)
+    _ => {
+      let steps = @circuit.decompose_standard(gate, wires) catch { _ => None }
+      guard steps is Some(body) else {
+        raise UnsupportedInstruction(
+          index~,
+          message="cannot export '\{gate.name()}'",
+        )
+      }
+      for step in body {
+        guard step.operation() is Gate(Standard(child)) else {
+          raise UnsupportedInstruction(
+            index~,
+            message="expected a standard gate",
+          )
+        }
+        write_standard(child, step.qubits(), index, emit, stdgates)
+      }
     }
-    DCX | DCXdg => {
-      let reversed = wires[1] + ", " + wires[0]
-      emit("cx", if gate is DCX { args } else { reversed })
-      emit("cx", if gate is DCX { reversed } else { args })
-    }
-    RXX(t) | RYY(t) | RZZ(t) | RZX(t) =>
-      write_pauli_rotation(gate, rotation_call("rz", [t], index), wires, emit)
-    ECR => {
-      write_standard(RZX(@math.PI / 2), wires, index, emit, stdgates)
-      emit("x", wires[0])
-    }
-  }
-}
-
-///|
-fn write_pauli_rotation(
-  gate : @gate.StandardGate,
-  rz : String,
-  wires : ArrayView[String],
-  emit : (String, String) -> Unit,
-) -> Unit {
-  let a = wires[0]
-  let b = wires[1]
-  // Change each Pauli axis to Z, rotate the parity, then undo the basis change.
-  let basis = if gate is RYY(_) { "sx" } else { "h" }
-  let undo = if gate is RYY(_) { "inv @ sx" } else { "h" }
-  let both = gate is (RXX(_) | RYY(_))
-  if both {
-    emit(basis, a)
-  }
-  if !(gate is RZZ(_)) {
-    emit(basis, b)
-  }
-  emit("cx", a + ", " + b)
-  emit(rz, b)
-  emit("cx", a + ", " + b)
-  if !(gate is RZZ(_)) {
-    emit(undo, b)
-  }
-  if both {
-    emit(undo, a)
   }
 }
 

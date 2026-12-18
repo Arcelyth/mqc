@@ -334,90 +334,28 @@ fn is_reset(channel : @qinfo.Channel) -> Bool {
 }
 
 ///|
-// Definitions use only U, CX and gates in the original qelib1.inc.
-// Prefix extensions so they also work with headers that already define them.
+/// Native operations and gates in the original qelib1.inc.
 fn standard_spelling(
   gate : @gate.StandardGate,
   index : Int32,
-) -> (String, Array[Double], String?) raise ExportError {
+) -> (String, Array[Double])? raise ExportError {
   match gate {
-    CX => ("CX", [], None)
+    CX => Some(("CX", []))
     I | X | Y | Z | H | S | Sdg | T | Tdg | CH | CY | CZ | CCX =>
-      (gate.name(), [], None)
+      Some((gate.name(), []))
     RX(theta) | RY(theta) | RZ(theta) => {
       let angle = theta.to_angle() catch {
         @gate.GateError::InvalidAngle(message)
         | @gate.GateError::InvalidGate(message) =>
           raise UnsupportedInstruction(index~, message~)
       }
-      (gate.name(), [angle], None)
+      Some((gate.name(), [angle]))
     }
-    CRZ(t) => ("crz", [t], None)
-    Phase(t) => ("u1", [t], None)
-    CPhase(t) => ("cu1", [t], None)
-    U(t, p, l) => ("U", [t, p, l], None)
-    R(t, p) => ("U", [t, p - @math.PI / 2.0, @math.PI / 2.0 - p], None)
-    CU(t, p, l, g) =>
-      (
-        "mqc_cu",
-        [t, p, l, g],
-        Some(
-          "(t,p,l,g) a,b { u1(g+(l+p)/2) a; u1((l-p)/2) b; CX a,b; U(-t/2,0,-(p+l)/2) b; CX a,b; U(t/2,p,0) b; }",
-        ),
-      )
-    SX => ("mqc_sx", [], Some(" a { h a; s a; h a; }"))
-    SXdg => ("mqc_sxdg", [], Some(" a { h a; sdg a; h a; }"))
-    CS => ("mqc_cs", [], Some(" a,b { cu1(pi/2) a,b; }"))
-    CSdg => ("mqc_csdg", [], Some(" a,b { cu1(-pi/2) a,b; }"))
-    CSX => ("mqc_csx", [], Some(" a,b { h b; cu1(pi/2) a,b; h b; }"))
-    CSXdg => ("mqc_csxdg", [], Some(" a,b { h b; cu1(-pi/2) a,b; h b; }"))
-    CRX(t) => ("mqc_crx", [t], Some("(t) a,b { h b; crz(t) a,b; h b; }"))
-    CRY(t) =>
-      (
-        "mqc_cry",
-        [t],
-        Some("(t) a,b { ry(t/2) b; CX a,b; ry(-t/2) b; CX a,b; }"),
-      )
-    Swap => ("mqc_swap", [], Some(" a,b { CX a,b; CX b,a; CX a,b; }"))
-    ISwap =>
-      (
-        "mqc_iswap",
-        [],
-        Some(" a,b { s a; s b; cz a,b; CX a,b; CX b,a; CX a,b; }"),
-      )
-    ISwapDg =>
-      (
-        "mqc_iswapdg",
-        [],
-        Some(" a,b { sdg a; sdg b; cz a,b; CX a,b; CX b,a; CX a,b; }"),
-      )
-    DCX => ("mqc_dcx", [], Some(" a,b { CX a,b; CX b,a; }"))
-    DCXdg => ("mqc_dcxdg", [], Some(" a,b { CX b,a; CX a,b; }"))
-    RZZ(t) => ("mqc_rzz", [t], Some("(t) a,b { CX a,b; rz(t) b; CX a,b; }"))
-    RZX(t) =>
-      ("mqc_rzx", [t], Some("(t) a,b { h b; CX a,b; rz(t) b; CX a,b; h b; }"))
-    RXX(t) =>
-      (
-        "mqc_rxx",
-        [t],
-        Some("(t) a,b { h a; h b; CX a,b; rz(t) b; CX a,b; h a; h b; }"),
-      )
-    RYY(t) =>
-      (
-        "mqc_ryy",
-        [t],
-        Some(
-          "(t) a,b { sdg a; sdg b; h a; h b; CX a,b; rz(t) b; CX a,b; h a; h b; s a; s b; }",
-        ),
-      )
-    ECR =>
-      (
-        "mqc_ecr",
-        [],
-        Some(" a,b { h b; CX a,b; rz(pi/2) b; CX a,b; h b; x a; }"),
-      )
-    CCZ => ("mqc_ccz", [], Some(" a,b,c { h c; ccx a,b,c; h c; }"))
-    CSwap => ("mqc_cswap", [], Some(" a,b,c { CX c,b; ccx a,b,c; CX c,b; }"))
+    CRZ(t) => Some(("crz", [t]))
+    Phase(t) => Some(("u1", [t]))
+    CPhase(t) => Some(("cu1", [t]))
+    U(t, p, l) => Some(("U", [t, p, l]))
+    _ => None
   }
 }
 

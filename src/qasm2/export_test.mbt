@@ -231,3 +231,65 @@ test "repeated native gate calls share a declaration but different gates cannot"
     circuit, "conflicting gate declarations for 'phase'",
   )
 }
+
+///|
+test "generated gate declarations preserve operand order and per-call angles" {
+  let source =
+    #|OPENQASM 2.0;
+    #|include "qelib1.inc";
+    #|qreg q[3];
+    #|ry(0.7) q[0];
+    #|ry(0.4) q[1];
+    #|rz(-0.3) q[1];
+    #|rx(0.6) q[2];
+  let initial = @qasm2.loads(source)
+  let wires = initial.qids().rev()
+  let gates : Array[@gate.StandardGate] = [
+    SX,
+    SXdg,
+    R(0.1, -0.3),
+    CS,
+    CSdg,
+    CSX,
+    CSXdg,
+    CRX(0.5),
+    CRY(-0.8),
+    CU(0.7, -0.2, 0.4, 0.1),
+    Swap,
+    ISwap,
+    ISwapDg,
+    DCX,
+    DCXdg,
+    ECR,
+    RXX(0.3),
+    RYY(-0.7),
+    RZZ(0.5),
+    RZX(-0.2),
+    CCZ,
+    CSwap,
+  ]
+  let simulator = @simulator.StateVectorSimulator::new()
+  for gate in gates {
+    let circuit = initial.copy()
+    let targets = wires[:gate.shape().length()].to_owned()
+    circuit.append(
+      @circuit.Instruction::new(Gate(@gate.Gate::standard(gate)), targets),
+    )
+    if gate is CU(_, _, _, _) {
+      let other = @gate.Gate::standard(CU(-0.2, 0.5, 0.6, -0.8))
+      circuit.append(@circuit.Instruction::new(Gate(other), targets))
+    }
+    let text = @qasm2.serialize(circuit)
+    if gate is CU(_, _, _, _) {
+      assert_eq(text.split("gate mqc_cu(").count(), 2)
+    }
+    let restored = @qasm2.loads(text)
+    let before = simulator.simulate(circuit).state.statevector().amplitudes()
+    let after = simulator.simulate(restored).state.statevector().amplitudes()
+    for i, value in before {
+      guard (value - after[i]).abs() < 1.0e-12 else {
+        fail("\{gate.name()} changed amplitude \{i}")
+      }
+    }
+  }
+}
