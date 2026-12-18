@@ -50,6 +50,7 @@ pub fn[Q] Circuit::clbits(Self[Q]) -> Array[ClbitId]
 pub fn[Q : Qid] Circuit::concat(Self[Q], Self[Q]) -> Self[Q] raise CircuitError
 pub fn[Q] Circuit::copy(Self[Q]) -> Self[Q]
 pub fn[Q] Circuit::cregs(Self[Q]) -> RegisterData[ClbitId]
+pub fn[Q] Circuit::decompose(Self[Q], reps? : Int32) -> Self[Q] raise CircuitError
 pub fn[Q : Qid] Circuit::dim(Self[Q]) -> Array[UInt32]
 pub fn[Q : Qid] Circuit::extend_ops(Self[Q], Array[Instruction[Q]]) -> Unit raise CircuitError
 pub fn[Q : Qid] Circuit::for_each(Self[Q], Array[Self[Q]]) -> Unit raise CircuitError

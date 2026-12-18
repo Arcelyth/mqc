@@ -177,3 +177,31 @@ fn[Q] decompose_ccx(a : Q, b : Q, c : Q) -> Array[Instruction[Q]] {
     ab,
   ]
 }
+
+///|
+/// Spend one level only when a gate expands. This avoids copying whole
+/// circuits between passes and stops as soon as a gate has no rule.
+fn[Q] decompose_body(
+  body : Array[Instruction[Q]],
+  reps : Int32,
+) -> Array[Instruction[Q]] raise CircuitError {
+  let result = []
+  fn expand(op : Instruction[Q], depth : Int32) -> Unit raise CircuitError {
+    if depth > 0 && op.decompose() is Some(steps) {
+      for step in steps {
+        expand(step, depth - 1)
+      }
+    } else {
+      result.push(op)
+    }
+  }
+  for op in body {
+    match op.operation {
+      ControlFlow(Guarded(_, _)) => result.push(op.decompose_guarded(reps))
+      ControlFlow(flow) =>
+        result.push({ ..op, operation: ControlFlow(flow.decompose(reps)), })
+      _ => expand(op, reps)
+    }
+  }
+  result
+}

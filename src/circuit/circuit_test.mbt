@@ -289,3 +289,91 @@ test "switch captures labels and binds parameters across cases and default" {
   assert_eq(bound.to_angle(), 0.25)
   assert_eq(default.targets(), [q])
 }
+
+///|
+test "decompose respects the requested depth and leaves the source unchanged" {
+  let a = @circuit.QubitId(7U)
+  let b = @circuit.QubitId(2U)
+  let cz = @circuit.Instruction::new(Gate(@gate.Gate::standard(CZ)), [a, b])
+  let circuit = @circuit.Circuit::from_op([cz])
+  let zero = circuit.decompose(reps=0)
+  zero.append(cz)
+  assert_eq(circuit.length(), 1)
+  let first = circuit.decompose()
+  assert_eq(first.instructions().map(i => i.operation().name()).collect(), [
+    "h", "cx", "h",
+  ])
+  let second = circuit.decompose(reps=2)
+  assert_eq(second.instructions().map(i => i.operation().name()).collect(), [
+    "u", "cx", "u",
+  ])
+  assert_eq(second.instructions().map(i => i.targets()).collect(), [
+    [b],
+    [a, b],
+    [b],
+  ])
+  let invalid = Ok(circuit.decompose(reps=-1)) catch { e => Err(e) }
+  assert_true(invalid is Err(@circuit.CircuitError::InvalidState(_)))
+}
+
+///|
+test "decompose preserves registers, idle wires and parameter positions" {
+  let a = @circuit.QubitId(0U)
+  let b = @circuit.QubitId(1U)
+  let idle = @circuit.QubitId(2U)
+  let bit = @circuit.ClbitId(4U)
+  let circuit = @circuit.Circuit::new(
+    [a, b, idle],
+    clbits=[bit],
+    qregs=@circuit.RegisterData::new().add("q", [a, b, idle]),
+    cregs=@circuit.RegisterData::new().add("flag", [bit]),
+  )
+  let theta = @circuit.Parameter::new("theta")
+  circuit.set_global_phase(theta.expr())
+  circuit.extend_ops([
+    @circuit.Instruction::new(Gate(@gate.Gate::standard(I)), [idle]),
+    @circuit.Instruction::new(Gate(@gate.Gate::standard(Swap)), [b, a]),
+    @circuit.Instruction::new(Gate(@gate.Gate::standard(RX(theta.expr()))), [b]),
+  ])
+  let expanded = circuit.decompose()
+  assert_eq(expanded.qids(), circuit.qids())
+  assert_eq(expanded.clbits(), circuit.clbits())
+  assert_true(expanded.qregs() == circuit.qregs())
+  assert_true(expanded.cregs() == circuit.cregs())
+  expanded.bind(Map([(theta, 0.7)]))
+  assert_eq(expanded.global_phase().constant_value(), Some(0.7))
+  let ops = expanded.instructions().collect()
+  guard ops[3].gate() is Some(Standard(RX(angle))) else { fail("expected RX") }
+  assert_eq(angle.to_angle(), 0.7)
+  assert_eq(circuit.parameters(), [theta])
+}
+
+///|
+/// Records each condition evaluation by appending an integer to an array and always returns true.
+priv struct LoggedCondition(Array[Int32], Int32)
+
+///|
+impl @circuit.Condition for LoggedCondition with fn evaluate(self, _) {
+  self.0.push(self.1)
+  true
+}
+
+///|
+test "decompose evaluates chained guards once in order for the entire replacement" {
+  let a = @circuit.QubitId(0U)
+  let b = @circuit.QubitId(1U)
+  let calls = []
+  let swap = @circuit.Instruction::new(Gate(@gate.Gate::standard(Swap)), [a, b])
+    .when(LoggedCondition(calls, 1))
+    .when(LoggedCondition(calls, 2))
+  let circuit = @circuit.Circuit::from_op([swap])
+  let expanded = circuit.decompose()
+  let state = @states.StateVectorState::from_state(
+    @states.StateVector::basis([2U, 2U], 2),
+  )
+  for op in expanded.indexed_instructions() {
+    state.apply(op)
+  }
+  assert_eq(calls, [1, 2])
+  assert_eq(state.statevector().probabilities(), [0.0, 1.0, 0.0, 0.0])
+}

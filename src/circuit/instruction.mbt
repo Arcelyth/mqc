@@ -114,6 +114,37 @@ pub fn[Q] Instruction::decompose(
 }
 
 ///|
+/// A replacement sequence must share one guard evaluation, even when
+/// an identity leaves the branch empty.
+fn[Q] Instruction::decompose_guarded(
+  self : Instruction[Q],
+  reps : Int32,
+) -> Instruction[Q] raise CircuitError {
+  let mut operation = self.operation
+  let guards = []
+  while operation is ControlFlow(Guarded(condition, child)) {
+    guards.push(condition)
+    operation = child
+  }
+  let inner = { ..self, operation, }
+  guard inner.decompose() is Some(steps) else { return self }
+  let on_true = if reps == 1 { steps } else { decompose_body(steps, reps - 1) }
+  let condition : &Condition = if guards is [single] {
+    single
+  } else {
+    ChainedCondition(guards)
+  }
+  let branch = IfElse::{
+    condition,
+    on_true,
+    on_false: [],
+    names: inner.parameters(),
+    width: 0,
+  }
+  { ..self, operation: ControlFlow(IfElse(branch)), }
+}
+
+///|
 /// Execute this instruction only when the condition holds. Chained guards
 /// evaluate in the order they were attached.
 pub fn[Q] Instruction::when(

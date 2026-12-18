@@ -348,3 +348,30 @@ fn[Q] ControlFlow::assign_parameters(
     }
   }
 }
+
+///|
+/// Decomposes the instructions contained in a control flow structure.
+fn[Q] ControlFlow::decompose(
+  self : ControlFlow[Q],
+  reps : Int32,
+) -> ControlFlow[Q] raise CircuitError {
+  match self {
+    Break | Continue | Guarded(_, _) => self
+    Box(block) => Box({ ..block, body: decompose_body(block.body, reps), })
+    IfElse(branch) =>
+      IfElse({
+        ..branch,
+        on_true: decompose_body(branch.on_true, reps),
+        on_false: decompose_body(branch.on_false, reps),
+      })
+    Switch(block) =>
+      Switch(block.map_bodies(body => decompose_body(body, reps)))
+    ForLoop(block) =>
+      ForLoop({
+        ..block,
+        bodies: block.bodies.map(body => decompose_body(body, reps)),
+      })
+    WhileLoop(block) =>
+      WhileLoop({ ..block, body: decompose_body(block.body, reps), })
+  }
+}

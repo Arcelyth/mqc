@@ -194,6 +194,35 @@ fn[Q : Qid] Circuit::include_registers(
 }
 
 ///|
+/// Expand standard gates by one level per repetition.
+pub fn[Q] Circuit::decompose(
+  self : Circuit[Q],
+  reps~ : Int32 = 1,
+) -> Circuit[Q] raise CircuitError {
+  guard reps >= 0 else { raise InvalidState("reps must be nonnegative") }
+  if reps == 0 {
+    return self.copy()
+  }
+  let ops = decompose_body(self.ops, reps)
+  // The wires and phase stay fixed, but parameter positions can move.
+  if self.parameters().is_empty() {
+    return { ..self, ops, }
+  }
+  let param = try {
+    let mut table = @parameter.ParameterTable::empty().track_phase(
+      self.global_phase.parameters(),
+    )
+    for i, op in ops {
+      table = table.track(op.parameter_symbols(), i)
+    }
+    table
+  } catch {
+    error => raise CircuitError::Parameter(error)
+  }
+  { ..self, ops, param, }
+}
+
+///|
 /// Return a new circuit executing self followed by other.
 /// Append new quantum and classical wires in order. Add the global phases.
 pub fn[Q : Qid] Circuit::concat(
