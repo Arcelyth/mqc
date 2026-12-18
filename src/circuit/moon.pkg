@@ -8,4 +8,9 @@ import {
   "moonbitlang/core/immut/vector",
   "moonbitlang/core/bigint",
   "moonbitlang/core/int",
+  "moonbitlang/core/math",
 }
+
+import {
+  "Arcelyth/mqc/simulator/states",
+} for "test"

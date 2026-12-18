@@ -100,6 +100,20 @@ pub fn[Q] Instruction::gate(self : Instruction[Q]) -> @gate.Gate? {
 }
 
 ///|
+/// Expand a standard gate by one level on its original targets.
+/// Identity returns an empty sequence. Terminal gates (RX, RY, RZ, U, CX)
+/// and instructions without a rule return None.
+pub fn[Q] Instruction::decompose(
+  self : Instruction[Q],
+) -> Array[Instruction[Q]]? raise CircuitError {
+  guard self.operation is Gate(Standard(gate)) else { return None }
+  guard self.clbits.is_empty() else {
+    raise InvalidGate("cannot decompose a gate with classical operands")
+  }
+  decompose_standard(gate, self.qubits)
+}
+
+///|
 /// Execute this instruction only when the condition holds. Chained guards
 /// evaluate in the order they were attached.
 pub fn[Q] Instruction::when(

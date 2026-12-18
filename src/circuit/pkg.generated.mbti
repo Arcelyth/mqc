@@ -133,6 +133,7 @@ pub fn[Q] IfElse::select(Self[Q], &MeasurementRecord) -> Iter[Instruction[Q]] ra
 
 type Instruction[Q]
 pub fn[Q] Instruction::clbits(Self[Q]) -> ReadOnlyArray[ClbitId]
+pub fn[Q] Instruction::decompose(Self[Q]) -> Array[Self[Q]]? raise CircuitError
 pub fn[Q] Instruction::gate(Self[Q]) -> @gate.Gate?
 pub fn[Q] Instruction::jumps(Self[Q]) -> Bool
 pub fn[Q : Qid] Instruction::new(Operation[Q], Array[Q], clbits? : Array[ClbitId]) -> Self[Q] raise CircuitError
