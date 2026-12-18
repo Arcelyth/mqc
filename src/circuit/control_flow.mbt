@@ -74,7 +74,7 @@ pub fn[Q] IfElse::on_false(self : IfElse[Q]) -> Iter[Instruction[Q]] {
 /// Each group of labels shares one captured body. The lookup table maps
 /// each label to its case so selection takes one lookup per shot.
 struct Switch[Q] {
-  target : &IntExpr
+  target : IntExpr
   cases : Array[(ReadOnlyArray[Int32], Array[Instruction[Q]])]
   default : Array[Instruction[Q]]?
   lookup : Map[Int32, Int32]
@@ -84,7 +84,7 @@ struct Switch[Q] {
 
 ///|
 fn[Q] Switch::new(
-  target : &IntExpr,
+  target : IntExpr,
   cases : Array[(Array[Int32], Circuit[Q])],
   default : Circuit[Q]?,
 ) -> Switch[Q] raise CircuitError {
@@ -118,7 +118,7 @@ fn[Q] Switch::new(
 }
 
 ///|
-pub fn[Q] Switch::target(self : Switch[Q]) -> &IntExpr {
+pub fn[Q] Switch::target(self : Switch[Q]) -> IntExpr {
   self.target
 }
 

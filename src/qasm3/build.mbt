@@ -211,9 +211,7 @@ fn Builder::operation(
     Box(width, body) => {
       let duration = width.map(expr => b.duration(expr))
       b.budget.reserve(1, stmt.span.source_range())
-      let circuit = b.block_body(
-        Some({ value: Scope(body.value), span: body.span, }),
-      )
+      let circuit = b.scope_body(body)
       b.append_block(stmt.span, c => c.box(circuit, duration?))
     }
     // An unbraced branch or loop can consist of just one alias declaration.
@@ -230,6 +228,7 @@ fn Builder::operation(
       }
       b.emit(ControlFlow(jump), [], stmt.span)
     }
+    Switch(cond, arms) => b.switch(cond, arms)
     If(cond, yes, no) => b.branch(cond, yes, no)
     For(ty, name, domain, body) => b.for_loop(ty, name, domain, body)
     While(cond, body) => b.while_loop(cond, body)
@@ -432,6 +431,10 @@ fn Builder::numeric_expr(
       )
     }
     Group(e) => b.numeric_expr(e, formals, depth + 1)
+    Unary({ value: Neg, .. }, { value: Literal(Integer(text)), .. }) =>
+      Fixed(
+        @builder.integer_literal(text, expr.span.source_range(), negative=true),
+      )
     Unary({ value: Neg, .. }, e) =>
       b.numeric_expr(e, formals, depth + 1).negative(expr.span.source_range())
     Binary(op, left, right) => {
@@ -765,6 +768,14 @@ fn Builder::predicate(
 }
 
 ///|
+fn Builder::scope_body(
+  b : Builder,
+  body : Spanned[Array[Spanned[Stmt]]],
+) -> @circuit.Circuit[@circuit.Qubit] raise BuildError {
+  b.block_body(Some({ value: Scope(body.value), span: body.span, }))
+}
+
+///|
 fn Builder::block_body(
   b : Builder,
   stmt : Spanned[Stmt]?,
@@ -823,6 +834,62 @@ fn Builder::branch(
   let on_true = b.block_body(Some(yes))
   let on_false = b.block_body(no)
   b.append_block(cond.span, c => c.if_else(condition, on_true, on_false))
+}
+
+///|
+fn Builder::switch_target(
+  b : Builder,
+  expr : Spanned[Expr],
+) -> @circuit.IntExpr raise BuildError {
+  match expr.value {
+    Group(inner) => b.switch_target(inner)
+    Cast(ty, arg) => {
+      let size = match ty.value {
+        Int(size) | UInt(size) => size
+        _ => raise ty.span.build_error("expected an integer switch target")
+      }
+      let bits = b.select(wire_ref(arg), Classical)
+      if size is Some(n) && b.integer(n) != bits.width() {
+        raise ty.span.build_error("integer width must match the selected bits")
+      }
+      let signed = ty.value is Int(_) && (size is Some(_) || bits.width() == 32)
+      guard bits.width() <= (if signed { 32 } else { 31 }) else {
+        raise arg.span.build_error("switch target exceeds Int32")
+      }
+      let inputs = ReadOnlyArray::makei(bits.width(), i => {
+        (@builder.clbit_id(bits.wire(i)), bits.key(i))
+      })
+      Bits(inputs, signed~)
+    }
+    _ => Constant(b.integer(expr))
+  }
+}
+
+///|
+fn Builder::switch(
+  b : Builder,
+  cond : Spanned[Expr],
+  arms : Array[Spanned[SwitchArm]],
+) -> Unit raise BuildError {
+  b.budget.reserve(1, cond.span.source_range())
+  let target = b.switch_target(cond)
+  // Case labels must be constant even when the loop index is known.
+  let constants = if b.indices.is_empty() { b } else { { ..b, indices: {}, } }
+  let cases = []
+  let mut default = None
+  for arm in arms {
+    guard default is None else {
+      raise arm.span.build_error("default must appear once and last")
+    }
+    match arm.value {
+      Case(values, body) => {
+        let labels = values.map(v => constants.integer(v))
+        cases.push((labels, b.scope_body(body)))
+      }
+      Default(body) => default = Some(b.scope_body(body))
+    }
+  }
+  b.append_block(cond.span, c => c.switch(target, cases, default?))
 }
 
 ///|

@@ -262,3 +262,23 @@ test "invalid duration arithmetic fails during import" {
   ignore(load_error("input float n; qubit q; delay[n * 1ns] q;"))
   ignore(load_error("qubit q; box { duration d = 1s; } delay[d] q;"))
 }
+
+///|
+test "switch reads signed bits in alias order and scopes case declarations" {
+  let source =
+    #|include "stdgates.inc";
+    #|qubit[2] q;
+    #|x q[0];
+    #|bit[2] c = measure q;
+    #|let reversed = c[{1,0}];
+    #|const int n = 2;
+    #|switch (int[2](reversed)) {
+    #|  case -2147483648, -n, -1 { const int n = 1; x q[n]; }
+    #|  default { reset q; }
+    #|}
+    #|switch (n) { case 2 { x q[0]; } }
+    #|measure q;
+  let circuit = @qasm3.loads(source)
+  let result = @simulator.StateVectorSimulator::new().run(circuit)
+  assert_eq(result.records.to_array(), [1, 0, 0, 1])
+}

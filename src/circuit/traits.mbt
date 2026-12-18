@@ -33,14 +33,3 @@ pub(open) trait NoiseModel {
     (@qinfo.Channel, Array[Int32]),
   ] raise CircuitError
 }
-
-///|
-pub(open) trait IntExpr {
-  fn evaluate(Self, &MeasurementRecord) -> Int32 raise CircuitError
-  fn name(Self) -> String = _
-}
-
-///|
-impl IntExpr with fn name(_) {
-  "expression"
-}

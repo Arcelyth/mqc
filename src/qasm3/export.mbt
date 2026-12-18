@@ -1,5 +1,5 @@
 ///|
-/// Write a circuit as OpenQASM 3.0.
+/// Write OpenQASM 3.0, or 3.1 when the circuit uses switch.
 /// Unsupported operations and conflicting declarations raise an export error.
 pub fn[Q : @circuit.Qid] serialize(
   circuit : @circuit.Circuit[Q],
@@ -11,7 +11,6 @@ pub fn[Q : @circuit.Qid] serialize(
     )
   }
 
-  let lines = ["OPENQASM 3.0;"]
   let names = Map::from_iter(
     @builder.builtin_gates.iter().map(entry => (entry.0, ())),
   )
@@ -28,7 +27,12 @@ pub fn[Q : @circuit.Qid] serialize(
   let conflict = @builder.standard_gates
     .iter()
     .any(entry => names.contains(entry.0))
-  let stdgates = scan_instructions(circuit.instructions(), keys, conflict)
+  let (stdgates, has_switch) = scan_instructions(
+    circuit.instructions(),
+    keys,
+    conflict,
+  )
+  let lines = [if has_switch { "OPENQASM 3.1;" } else { "OPENQASM 3.0;" }]
   if stdgates {
     lines.push("include \"stdgates.inc\";")
     for (name, _) in @builder.standard_gates {
@@ -135,10 +139,27 @@ fn[Q] scan_instructions(
   instructions : Iter[@circuit.Instruction[Q]],
   keys : Map[String, ReadOnlyArray[String]],
   conflict : Bool,
-) -> Bool {
+) -> (Bool, Bool) {
+  let mut has_switch = false
   let mut standard = false
   fn scan(op : @circuit.Operation[Q]) -> Unit {
     match op {
+      ControlFlow(Switch(block)) => {
+        has_switch = true
+        if block.target() is Measurement(key) {
+          keys[key] = []
+        }
+        for (_, body) in block.cases() {
+          for child in body {
+            scan(child.operation())
+          }
+        }
+        if block.default() is Some(body) {
+          for child in body {
+            scan(child.operation())
+          }
+        }
+      }
       ControlFlow(IfElse(branch)) => {
         collect_keys(branch.condition(), keys)
         for child in branch.on_true().concat(branch.on_false()) {
@@ -170,7 +191,7 @@ fn[Q] scan_instructions(
   for inst in instructions {
     scan(inst.operation())
   }
-  standard
+  (standard, has_switch)
 }
 
 ///|
@@ -188,6 +209,21 @@ fn collect_keys(
     }
     Not(inner) => collect_keys(inner, keys)
   }
+}
+
+///|
+fn measured_bits(
+  key : String,
+  keys : Map[String, ReadOnlyArray[String]],
+  measured : @hashmap.HashMap[String, String],
+  index : Int32,
+) -> ReadOnlyArray[String] raise ExportError {
+  guard keys.get(key) is Some(bits) &&
+    !bits.is_empty() &&
+    bits.iter().all(bit => measured.get(bit) == Some(key)) else {
+    raise UnsupportedInstruction(index~, message="missing measurement '\{key}'")
+  }
+  bits
 }
 
 ///|
@@ -239,14 +275,7 @@ fn condition_text(
       Some(Measurement(predicate)) =>
         match predicate {
           Nonzero(key) => {
-            guard keys.get(key) is Some(bits) &&
-              !bits.is_empty() &&
-              bits.iter().all(bit => measured.get(bit) == Some(key)) else {
-              raise UnsupportedInstruction(
-                index~,
-                message="missing measurement '\{key}'",
-              )
-            }
+            let bits = measured_bits(key, keys, measured, index)
             if bits.length() == 1 {
               bits[0]
             } else {
@@ -314,6 +343,65 @@ fn[Q : @circuit.Qid] write_body(
   let mut measured = @hashmap.empty()
   let mut counter = 0
   let mut loop_depth = 0
+  fn fresh_name(prefix : String) -> String {
+    while names.contains("\{prefix}\{counter}") ||
+          keys.contains("\{prefix}\{counter}") {
+      counter += 1
+    }
+    let name = "\{prefix}\{counter}"
+    counter += 1
+    name
+  }
+  fn switch_text(
+    target : @circuit.IntExpr,
+    index : Int32,
+    indent : String,
+  ) -> String raise ExportError {
+    fn cast(
+      width : Int32,
+      signed : Bool,
+      name : String,
+    ) -> String raise ExportError {
+      guard width > 0 && width <= (if signed { 32 } else { 31 }) else {
+        raise UnsupportedInstruction(
+          index~,
+          message="invalid switch target width",
+        )
+      }
+      let ty = if signed { "int" } else { "uint" }
+      "\{ty}[\{width}](\{name})"
+    }
+    let (bits, signed) = match target {
+      Constant(n) => return n.to_string()
+      Measurement(key) => {
+        let labels = measured_bits(key, keys, measured, index)
+        // MQC records the most significant target first.
+        (labels[:].to_owned().rev(), false)
+      }
+      Bits(inputs, signed~) => {
+        let ids = inputs.map(bit => bit.0)
+        for reg, register in registers {
+          if register == ids {
+            return cast(ids.length(), signed, reg)
+          }
+        }
+        let labels = Array::makei(ids.length(), i => {
+          guard clabels.get(ids[i]) is Some(label) else {
+            raise UnsupportedInstruction(index~, message="unknown switch bit")
+          }
+          label
+        })
+        (labels, signed)
+      }
+    }
+    if bits is [bit] {
+      return cast(1, signed, bit)
+    }
+    let alias_name = fresh_name("bits")
+    let text = cast(bits.length(), signed, alias_name)
+    lines.push(indent + "let \{alias_name} = " + bits.join(" ++ ") + ";")
+    text
+  }
   fn start_condition(
     keyword : String,
     condition : &@circuit.Condition,
@@ -332,6 +420,43 @@ fn[Q : @circuit.Qid] write_body(
     indent : String,
   ) -> Unit raise ExportError {
     match op {
+      ControlFlow(Switch(block)) => {
+        let target = switch_text(block.target(), index, indent)
+        lines.push(indent + "switch (\{target}) {")
+        let before = measured
+        // A missing default leaves a path that makes no writes.
+        let mut common = if block.default() is None {
+          Some(before)
+        } else {
+          None
+        }
+        fn arm(
+          label : String,
+          body : Iter[@circuit.Instruction[Q]],
+        ) -> Unit raise ExportError {
+          measured = before
+          lines.push(indent + "  " + label + " {")
+          for child in body {
+            write(child, child.operation(), index, indent + "    ")
+          }
+          lines.push(indent + "  }")
+          common = Some(
+            match common {
+              None => measured
+              Some(previous) =>
+                previous.filter((bit, key) => measured.get(bit) == Some(key))
+            },
+          )
+        }
+        for (values, body) in block.cases() {
+          arm("case " + values.iter().map(n => n.to_string()).join(", "), body)
+        }
+        if block.default() is Some(body) {
+          arm("default", body)
+        }
+        measured = common.unwrap()
+        lines.push(indent + "}")
+      }
       ControlFlow(IfElse(branch)) => {
         start_condition("if", branch.condition(), index, indent)
         let before = measured
@@ -375,11 +500,7 @@ fn[Q : @circuit.Qid] write_body(
         if block.count() == 0 {
           return
         }
-        while names.contains("i\{counter}") || keys.contains("i\{counter}") {
-          counter += 1
-        }
-        let name = "i\{counter}"
-        counter += 1
+        let name = fresh_name("i")
         lines.push(indent + "for int \{name} in [0:\{block.count() - 1}] {")
         loop_depth += 1
         // Select one expanded body in logarithmic time without moving

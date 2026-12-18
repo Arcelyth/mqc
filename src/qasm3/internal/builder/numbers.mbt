@@ -33,25 +33,21 @@ pub fn math_function(name : StringView) -> ((Double) -> Double)? {
 }
 
 ///|
-fn parse_integer(text : StringView) -> Int32 raise {
-  let digits = text.replace_all(old="_", new="")
-  if digits.has_prefix("0b") || digits.has_prefix("0B") {
-    @string.parse_int(digits[2:], radix=2)
-  } else if digits.has_prefix("0x") || digits.has_prefix("0X") {
-    @string.parse_int(digits[2:], radix=16)
-  } else if digits.has_prefix("0o") {
-    @string.parse_int(digits[2:], radix=8)
-  } else {
-    @string.parse_int(digits, radix=10)
-  }
-}
-
-///|
 pub fn integer_literal(
   text : StringView,
   span : SourceRange,
+  negative~ : Bool = false,
 ) -> NumberValue raise BuildError {
-  let n = parse_integer(text) catch {
+  let digits = text.replace_all(old="_", new="")
+  let (value, radix) = match digits[:] {
+    ['0', 'b' | 'B', .. rest] => (rest, 2)
+    ['0', 'x' | 'X', .. rest] => (rest, 16)
+    ['0', 'o', .. rest] => (rest, 8)
+    _ => (digits[:], 10)
+  }
+  // Parse the sign with the digits so the smallest Int32 fits.
+  let signed = if negative { ("-" + value.to_owned())[:] } else { value }
+  let n = @string.parse_int(signed, radix~) catch {
     _ => raise Invalid(span, "integer outside supported range")
   }
   { value: @circuit.ParamExpr::constant(n.to_double()), integer: true, }

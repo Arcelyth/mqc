@@ -70,7 +70,7 @@ pub fn[Q] Circuit::qids(Self[Q]) -> Array[Q]
 pub fn[Q] Circuit::qregs(Self[Q]) -> RegisterData[Q]
 pub fn[Q : Qid, R : Qid] Circuit::remap(Self[Q], (Q) -> R) -> Self[R] raise CircuitError
 pub fn[Q] Circuit::set_global_phase(Self[Q], @parameter.ParamExpr) -> Unit raise @parameter.ParameterError
-pub fn[Q : Qid] Circuit::switch(Self[Q], &IntExpr, Array[(Array[Int32], Self[Q])], default? : Self[Q]) -> Unit raise CircuitError
+pub fn[Q : Qid] Circuit::switch(Self[Q], IntExpr, Array[(Array[Int32], Self[Q])], default? : Self[Q]) -> Unit raise CircuitError
 pub fn[Q : Qid + Show] Circuit::to_string(Self[Q]) -> String
 pub fn[Q : Qid] Circuit::while_loop(Self[Q], &Condition, Self[Q], max_iterations~ : Int32) -> Unit raise CircuitError
 pub fn[Q : Qid] Circuit::with_noise(Self[Q], &NoiseModel) -> Self[Q] raise CircuitError
@@ -145,6 +145,14 @@ pub fn[Q : @debug.Debug] Instruction::to_repr(Self[Q]) -> @debug.Repr
 pub fn[Q] Instruction::when(Self[Q], &Condition) -> Self[Q] raise CircuitError
 pub impl[Q : @debug.Debug] @debug.Debug for Instruction[Q]
 
+pub(all) enum IntExpr {
+  Constant(Int32)
+  Measurement(String)
+  Bits(ReadOnlyArray[(ClbitId, String)], signed~ : Bool)
+}
+pub fn IntExpr::evaluate(Self, &MeasurementRecord) -> Int32 raise CircuitError
+pub fn IntExpr::name(Self) -> String
+
 type Measurement
 pub fn Measurement::key(Self) -> String
 
@@ -157,11 +165,6 @@ pub(all) enum MeasurementCondition {
 pub fn MeasurementCondition::evaluate(Self, &MeasurementRecord) -> Bool raise CircuitError
 pub fn MeasurementCondition::name(Self) -> String
 pub impl Condition for MeasurementCondition
-
-pub(all) struct MeasurementValue(String)
-pub fn MeasurementValue::evaluate(Self, &MeasurementRecord) -> Int32 raise CircuitError
-pub fn MeasurementValue::name(Self) -> String
-pub impl IntExpr for MeasurementValue
 
 pub(all) enum Operation[Q] {
   Barrier
@@ -241,7 +244,7 @@ type Switch[Q]
 pub fn[Q] Switch::cases(Self[Q]) -> Iter[(ReadOnlyArray[Int32], Iter[Instruction[Q]])]
 pub fn[Q] Switch::default(Self[Q]) -> Iter[Instruction[Q]]?
 pub fn[Q] Switch::select(Self[Q], &MeasurementRecord) -> Iter[Instruction[Q]] raise CircuitError
-pub fn[Q] Switch::target(Self[Q]) -> &IntExpr
+pub fn[Q] Switch::target(Self[Q]) -> IntExpr
 
 type WhileLoop[Q]
 pub fn[Q] WhileLoop::body(Self[Q]) -> Iter[Instruction[Q]]
@@ -271,11 +274,6 @@ pub(open) trait Condition {
 pub(open) trait Id : Eq + Hash {
   fn name(Self) -> String
   fn id(Self) -> UInt32
-}
-
-pub(open) trait IntExpr {
-  fn evaluate(Self, &MeasurementRecord) -> Int32 raise CircuitError
-  fn name(Self) -> String = _
 }
 
 pub(open) trait MeasurementRecord {

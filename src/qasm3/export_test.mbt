@@ -424,3 +424,57 @@ test "nested boxes preserve their boundaries, timing and local phase" {
   assert_true(text.has_suffix(source))
   assert_eq(@qasm3.serialize(@qasm3.loads(text)), text)
 }
+
+///|
+test "switch preserves nested cases, register order and default through export" {
+  let source =
+    #|include "stdgates.inc";
+    #|qubit[2] q;
+    #|bit[2] c;
+    #|switch (uint[2](c)) {
+    #|  case 0, 2 {
+    #|    x q[0];
+    #|    c = measure q;
+    #|    switch (uint[2](c[{1,0}])) {
+    #|      case 1 { reset q; }
+    #|      default { x q[1]; }
+    #|    }
+    #|  }
+    #|}
+    #|measure q;
+  let circuit = @qasm3.loads(source)
+  let text = @qasm3.serialize(circuit)
+  assert_true(text.has_prefix("OPENQASM 3.1;"))
+  assert_true(text.contains("switch (uint[2](c))"))
+  assert_true(text.contains("case 0, 2 {"))
+  let result = @simulator.StateVectorSimulator::new().run(@qasm3.loads(text))
+  assert_eq(result.records.to_array(), [1, 0, 1, 1])
+}
+
+///|
+test "switch exports named measurements with the first target most significant" {
+  let q = @circuit.QubitId(0U)
+  let r = @circuit.QubitId(1U)
+  let flip = @circuit.Instruction::new(Gate(@gate.Gate::standard(X)), [q])
+  let circuit = @circuit.Circuit::from_op([
+    flip,
+    @circuit.measure([q, r], key="m"),
+  ])
+  let body = @circuit.Circuit::from_op([flip])
+  circuit.switch(@circuit.IntExpr::Measurement("m"), [([2], body)])
+  circuit.append(@circuit.measure([q], key="out"))
+  let text = @qasm3.serialize(circuit)
+  let result = @simulator.StateVectorSimulator::new().run(@qasm3.loads(text))
+  assert_eq(result.records.to_array(), [1, 0, 0])
+}
+
+///|
+test "switch does not expose a measurement key missing on the unmatched path" {
+  let q = @circuit.QubitId(0U)
+  let circuit = @circuit.Circuit::from_op([@circuit.measure([q], key="first")])
+  let body = @circuit.Circuit::from_op([@circuit.measure([q], key="second")])
+  circuit.switch(@circuit.IntExpr::Measurement("first"), [([0], body)])
+  circuit.switch(@circuit.IntExpr::Measurement("second"), [([1], body)])
+  let result = Ok(@qasm3.serialize(circuit)) catch { e => Err(e) }
+  assert_true(result is Err(@qasm3.UnsupportedInstruction(index=2, ..)))
+}

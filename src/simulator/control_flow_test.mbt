@@ -121,7 +121,7 @@ test "switch selects once even when its case overwrites the measurement" {
   let q = @circuit.QubitId(0U)
   let flip = @circuit.Instruction::new(Gate(@gate.Gate::standard(X)), [q])
   let m = @circuit.measure([q])
-  let target = @circuit.MeasurementValue("m")
+  let target = @circuit.IntExpr::Measurement("m")
   let circuit = @circuit.Circuit::from_op([m])
   let change = @circuit.Circuit::from_op([flip, m])
   let twice = @circuit.Circuit::from_op([m, m])
@@ -148,7 +148,7 @@ test "switch propagates continue and break to the enclosing loop" {
   let skip = @circuit.Instruction::new(ControlFlow(Continue), [])
   let stop = @circuit.Instruction::new(ControlFlow(Break), [])
   let body = @circuit.Circuit::from_op([flip, m])
-  body.switch(@circuit.MeasurementValue("m"), [
+  body.switch(@circuit.IntExpr::Measurement("m"), [
     ([1], @circuit.Circuit::from_op([skip, m])),
     ([0], @circuit.Circuit::from_op([m, stop])),
   ])

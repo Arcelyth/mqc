@@ -234,7 +234,7 @@ test "switch rejects empty cases and repeated labels before modifying the circui
   let body = @circuit.Circuit::new([@circuit.QubitId(1U)])
   for groups in [[], [[]], [[2, 2]], [[0, 1], [1]]] {
     let cases = groups.map(labels => (labels, body))
-    let result = Ok(circuit.switch(@circuit.MeasurementValue("m"), cases)) catch {
+    let result = Ok(circuit.switch(@circuit.IntExpr::Measurement("m"), cases)) catch {
       e => Err(e)
     }
     assert_true(result is Err(@circuit.CircuitError::InvalidCondition(_)))
@@ -261,7 +261,7 @@ test "switch captures labels and binds parameters across cases and default" {
   let labels = [-1, 2]
   let circuit = @circuit.Circuit::new([])
   circuit.switch(
-    @circuit.MeasurementValue("m"),
+    @circuit.IntExpr::Measurement("m"),
     [(labels, body)],
     default=fallback,
   )

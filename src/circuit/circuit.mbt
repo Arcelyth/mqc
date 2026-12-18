@@ -581,7 +581,7 @@ pub fn[Q : Qid] Circuit::if_else(
 /// If no label matches, execute the optional default body.
 pub fn[Q : Qid] Circuit::switch(
   self : Circuit[Q],
-  target : &IntExpr,
+  target : IntExpr,
   cases : Array[(Array[Int32], Circuit[Q])],
   default? : Circuit[Q],
 ) -> Unit raise CircuitError {
