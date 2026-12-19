@@ -14,6 +14,10 @@ pub fn[Q] decompose_standard(@gate.StandardGate, ReadOnlyArray[Q]) -> Array[Inst
 
 pub fn expand_counted_loops(Iter[Instruction[Int32]], expand_boxes? : Bool) -> Iter[Instruction[Int32]]
 
+pub fn[Q : Qid] grover_diffusion(ArrayView[Q]) -> Circuit[Q] raise
+
+pub fn[Q : Qid] grover_operator(Circuit[Q], ArrayView[Q]) -> Circuit[Q] raise
+
 pub fn[Q : Qid] measure(Array[Q], key? : String) -> Instruction[Q] raise
 
 pub fn[Q : Qid] qft(ArrayView[Q], swaps? : Bool) -> Circuit[Q] raise CircuitError
