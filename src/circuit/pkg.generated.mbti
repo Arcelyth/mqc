@@ -16,6 +16,10 @@ pub fn expand_counted_loops(Iter[Instruction[Int32]], expand_boxes? : Bool) -> I
 
 pub fn[Q : Qid] measure(Array[Q], key? : String) -> Instruction[Q] raise
 
+pub fn[Q : Qid] qft(ArrayView[Q], swaps? : Bool) -> Circuit[Q] raise CircuitError
+
+pub fn[Q : Qid] qpe(@gate.Gate, ArrayView[Q], ArrayView[Q]) -> Circuit[Q] raise
+
 // Errors
 #derive(@debug.Debug)
 pub(all) suberror CircuitError {
