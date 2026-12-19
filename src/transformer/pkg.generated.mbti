@@ -1,0 +1,28 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "Arcelyth/mqc/transformer"
+
+import {
+  "Arcelyth/mqc/circuit",
+  "Arcelyth/mqc/gate",
+}
+
+// Values
+pub fn[Q : @circuit.Qid] transform_basis(@circuit.Circuit[Q], BasisGateSet) -> @circuit.Circuit[Q] raise @circuit.CircuitError
+
+// Errors
+
+// Types and methods
+type BasisGateSet
+pub fn[B : BasisGate] BasisGateSet::add(Self, B) -> Self
+pub fn[B : BasisGate] BasisGateSet::contains(Self, B) -> Bool
+pub fn BasisGateSet::new() -> Self
+
+// Type aliases
+
+// Traits
+pub(open) trait BasisGate {
+  fn name(Self) -> String
+}
+pub impl BasisGate for String
+pub impl BasisGate for @gate.Gate
+pub impl BasisGate for @gate.StandardGate

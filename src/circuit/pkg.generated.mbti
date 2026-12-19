@@ -39,6 +39,7 @@ pub fn[Q] Box::body(Self[Q]) -> Iter[Instruction[Q]]
 pub fn[Q] Box::duration(Self[Q]) -> Duration?
 
 pub(all) struct ChainedCondition(Array[&Condition])
+pub impl Condition for ChainedCondition
 
 type Circuit[Q]
 pub fn[Q] Circuit::add_clbit(Self[Q], ClbitId) -> Unit raise CircuitError
