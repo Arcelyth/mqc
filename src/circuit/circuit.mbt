@@ -5,6 +5,7 @@ struct Circuit[Q] {
   mut cregs : RegisterData[ClbitId]
   /// Logical wire identifiers in basis order.
   mut qubits : Registry[Q]
+  mut physical : PhysicalQubits[Q]
   /// Classical identifiers in registration order.
   mut clbits : Registry[Clbit]
   /// Instruction sequence in execution order.
@@ -30,6 +31,7 @@ pub fn[Q : Qid] Circuit::new(
     qregs,
     cregs,
     qubits,
+    physical: PhysicalQubits::empty(),
     clbits: classical,
     ops: [],
     param: @parameter.ParameterTable::empty(),
@@ -90,6 +92,31 @@ pub fn[Q : Qid] Circuit::extend_ops(
 ///|
 pub fn[Q] Circuit::qids(self : Circuit[Q]) -> Array[Q] {
   self.qubits.items.copy()
+}
+
+///|
+/// Return the physical address assigned to this wire, if any.
+pub fn[Q : Qid] Circuit::physical_qubit(
+  self : Circuit[Q],
+  qubit : Q,
+) -> UInt32? {
+  self.physical.addresses.get(qubit)
+}
+
+///|
+/// Assign a hardware address to an existing qubit.
+pub fn[Q : Qid] Circuit::set_physical_qubit(
+  self : Circuit[Q],
+  qubit : Q,
+  address : UInt32,
+) -> Unit raise CircuitError {
+  guard self.qubits.get(qubit) is Some(i) else {
+    raise InvalidState("unknown qubit")
+  }
+  guard self.qubits.dim_at(i) == 2U && qubit.dim() == 2U else {
+    raise InvalidState("physical qubits must have dimension two")
+  }
+  self.physical = self.physical.assign(qubit, address)
 }
 
 ///|
@@ -245,6 +272,7 @@ pub fn[Q : Qid] Circuit::concat(
   }
   {
     qubits,
+    physical: self.physical.merge(other.physical),
     clbits: self.clbits.union(other.clbits),
     qregs: self.qregs.merge(other.qregs),
     cregs: self.cregs.merge(other.cregs),
@@ -272,6 +300,14 @@ pub fn[Q : Qid, R : Qid] Circuit::remap(
   }
   {
     qubits: Registry::new(wires),
+    physical: {
+      addresses: @hashmap.HashMap::from_iter(
+        self.physical.addresses
+        .iter()
+        .map(pair => (wires[registry.index(pair.0)], pair.1)),
+      ),
+      used: self.physical.used,
+    },
     qregs: self.qregs.map_wires(q => wires[registry.index(q)]),
     cregs: self.cregs,
     clbits: self.clbits,
@@ -292,6 +328,7 @@ pub fn[Q : Qid] Circuit::adjoint(
   result.qregs = self.qregs
   result.cregs = self.cregs
   result.clbits = self.clbits
+  result.physical = self.physical
   result.set_global_phase(-self.global_phase) catch {
     error => raise CircuitError::Parameter(error)
   }
@@ -324,6 +361,7 @@ pub fn[Q : Qid] Circuit::with_noise(
   result.qregs = self.qregs
   result.cregs = self.cregs
   result.clbits = self.clbits
+  result.physical = self.physical
   result.set_global_phase(self.global_phase) catch {
     error => raise CircuitError::Parameter(error)
   }
@@ -577,8 +615,7 @@ pub fn[Q : Qid] Circuit::box(
     names: instruction_parameter_names(ops.iter()),
     width: body.record_width(),
   }
-  self.append_block(body.qubits, body.clbits, Box(block))
-  self.include_registers(body)
+  self.append_block([body], Box(block))
 }
 
 ///|
@@ -589,8 +626,6 @@ pub fn[Q : Qid] Circuit::if_else(
   on_true : Circuit[Q],
   on_false : Circuit[Q],
 ) -> Unit raise CircuitError {
-  let qubits = on_true.qubits.merge(on_false.qubits)
-  let clbits = on_true.clbits.union(on_false.clbits)
   let true_ops = on_true.execution_instructions().collect()
   let false_ops = on_false.execution_instructions().collect()
   let branch = IfElse::{
@@ -600,9 +635,7 @@ pub fn[Q : Qid] Circuit::if_else(
     names: instruction_parameter_names(true_ops.iter().concat(false_ops.iter())),
     width: on_true.record_width().max(on_false.record_width()),
   }
-  self.append_block(qubits, clbits, IfElse(branch))
-  self.include_registers(on_true)
-  self.include_registers(on_false)
+  self.append_block([on_true, on_false], IfElse(branch))
 }
 
 ///|
@@ -619,16 +652,7 @@ pub fn[Q : Qid] Circuit::switch(
   if default is Some(body) {
     branches.push(body)
   }
-  let qubits = Registry::new([]).with_targets(
-    branches.iter().map(c => c.qubits.items[:]),
-  )
-  let clbits = Registry::new([]).with_ids(
-    branches.iter().flat_map(c => c.clbits.items.iter()),
-  )
-  self.append_block(qubits, clbits, Switch(block))
-  for body in branches {
-    self.include_registers(body)
-  }
+  self.append_block(branches, Switch(block))
 }
 
 ///|
@@ -663,12 +687,7 @@ pub fn[Q : Qid] Circuit::for_loop(
     []
   }
   let width = body.loop_width(count)
-  self.append_block(
-    body.qubits,
-    body.clbits,
-    ForLoop({ count, bodies: [ops], names, width, }),
-  )
-  self.include_registers(body)
+  self.append_block([body], ForLoop({ count, bodies: [ops], names, width, }))
 }
 
 ///|
@@ -681,12 +700,6 @@ pub fn[Q : Qid] Circuit::for_each(
     return
   }
   let bodies = iterations.map(body => body.execution_instructions().collect())
-  let qubits = Registry::new([]).with_targets(
-    iterations.iter().map(c => c.qubits.items[:]),
-  )
-  let clbits = Registry::new([]).with_ids(
-    iterations.iter().flat_map(c => c.clbits.items.iter()),
-  )
   let names = instruction_parameter_names(
     bodies.iter().flat_map(body => body.iter()),
   )
@@ -697,13 +710,9 @@ pub fn[Q : Qid] Circuit::for_each(
     width += n
   }
   self.append_block(
-    qubits,
-    clbits,
+    iterations,
     ForLoop({ count: bodies.length(), bodies, names, width, }),
   )
-  for body in iterations {
-    self.include_registers(body)
-  }
 }
 
 ///|
@@ -727,20 +736,33 @@ pub fn[Q : Qid] Circuit::while_loop(
   }
   let width = body.loop_width(max_iterations)
   self.append_block(
-    body.qubits,
-    body.clbits,
+    [body],
     WhileLoop({ condition, max_iterations, body: ops, names, width, }),
   )
-  self.include_registers(body)
 }
 
 ///|
 fn[Q : Qid] Circuit::append_block(
   self : Circuit[Q],
-  body_qubits : Registry[Q],
-  body_clbits : Registry[Clbit],
+  bodies : Array[Circuit[Q]],
   flow : ControlFlow[Q],
 ) -> Unit raise CircuitError {
+  let (body_qubits, body_clbits) = match bodies {
+    [body] => (body.qubits, body.clbits)
+    _ =>
+      (
+        Registry::new([]).with_targets(
+          bodies.iter().map(c => c.qubits.items[:]),
+        ),
+        Registry::new([]).with_ids(
+          bodies.iter().flat_map(c => c.clbits.items.iter()),
+        ),
+      )
+  }
+  let mut physical = self.physical
+  for body in bodies {
+    physical = physical.merge(body.physical)
+  }
   let qubits = self.qubits.merge(body_qubits)
   let instruction = {
     operation: ControlFlow(flow),
@@ -752,6 +774,10 @@ fn[Q : Qid] Circuit::append_block(
   }
   self.qubits = qubits
   self.clbits = self.clbits.union(body_clbits)
+  self.physical = physical
+  for body in bodies {
+    self.include_registers(body)
+  }
   self.param = param
   self.ops.push(instruction)
 }
