@@ -1,5 +1,5 @@
 ///|
-/// Write OpenQASM 3.0, or 3.1 when the circuit uses switch.
+/// Write OpenQASM 3.0, or 3.1 for switch or mixed physical and virtual qubits.
 /// Unsupported operations and conflicting declarations raise an export error.
 pub fn[Q : @circuit.Qid] serialize(
   circuit : @circuit.Circuit[Q],
@@ -18,7 +18,15 @@ pub fn[Q : @circuit.Qid] serialize(
   for param in params {
     reserve_name(param.name(), names)
   }
-  let quantum = circuit.qregs().iter().map(entry => entry.0)
+  let physical = Map([])
+  for q in qubits {
+    if circuit.physical_qubit(q) is Some(address) {
+      physical[q] = "$\{address}"
+    }
+  }
+  let mixed = !physical.is_empty() && physical.length() < qubits.length()
+  let qregs = virtual_registers(circuit.qregs(), physical)
+  let quantum = qregs.iter().map(entry => entry.0)
   let classical = circuit.cregs().iter().map(entry => entry.0)
   for name in quantum.concat(classical) {
     reserve_name(name, names)
@@ -32,7 +40,13 @@ pub fn[Q : @circuit.Qid] serialize(
     keys,
     conflict,
   )
-  let lines = [if has_switch { "OPENQASM 3.1;" } else { "OPENQASM 3.0;" }]
+  let lines = [
+    if has_switch || mixed {
+      "OPENQASM 3.1;"
+    } else {
+      "OPENQASM 3.0;"
+    },
+  ]
   if stdgates {
     lines.push("include \"stdgates.inc\";")
     for (name, _) in @builder.standard_gates {
@@ -54,9 +68,10 @@ pub fn[Q : @circuit.Qid] serialize(
     "qubit",
     "q",
     qubits,
-    circuit.qregs(),
+    qregs,
     reserved,
     lines,
+    labels=physical.copy(),
   )
   let clabels = declare_wires(
     "bit",
@@ -66,12 +81,38 @@ pub fn[Q : @circuit.Qid] serialize(
     reserved,
     lines,
   )
-  write_body(circuit, qlabels, clabels, keys, names, lines, stdgates)
+  write_body(
+    circuit,
+    qlabels,
+    clabels,
+    keys,
+    names,
+    lines,
+    stdgates,
+    unused=physical,
+  )
   let phase = circuit.global_phase()
   if phase.constant_value() != Some(0.0) {
     lines.push("gphase(" + angle_text(phase) + ");")
   }
   lines.join("\n")
+}
+
+///|
+fn[Q : @circuit.Qid] virtual_registers(
+  registers : @circuit.RegisterData[Q],
+  physical : Map[Q, String],
+) -> @circuit.RegisterData[Q] {
+  if physical.is_empty() {
+    return registers
+  }
+  let mut result = @circuit.RegisterData::new()
+  for (name, wires) in registers.iter() {
+    if !wires.iter().any(q => physical.contains(q)) {
+      result = result.add(name, wires)
+    }
+  }
+  result
 }
 
 ///|
@@ -99,8 +140,8 @@ fn[I : Eq + Hash] declare_wires(
   registers : @circuit.RegisterData[I],
   names : Map[String, Unit],
   lines : Array[String],
+  labels~ : Map[I, String] = {},
 ) -> Map[I, String] raise ExportError {
-  let labels = Map([])
   let declarations = Map([])
   for (name, bits) in registers.iter() {
     guard !bits.is_empty() else {
@@ -336,6 +377,7 @@ fn[Q : @circuit.Qid] write_body(
   names : Map[String, Unit],
   declarations : Array[String],
   stdgates : Bool,
+  unused~ : Map[Q, String],
 ) -> Unit raise ExportError {
   let registers = Map::from_iter(circuit.cregs().iter())
   let lines = if keys.is_empty() { declarations } else { [] }
@@ -563,7 +605,14 @@ fn[Q : @circuit.Qid] write_body(
         lines.push(indent + "}")
       }
       _ => {
-        let wires = inst.qubits().map(q => qlabels[q])
+        let wires = inst
+          .qubits()
+          .map(q => {
+            if !unused.is_empty() {
+              unused.remove(q)
+            }
+            qlabels[q]
+          })
         let mut bits = inst.clbits().map(c => clabels[c])
         if op is Measure(m) && keys.get(m.key()) is Some(previous) {
           bits = measurement_targets(
@@ -594,6 +643,12 @@ fn[Q : @circuit.Qid] write_body(
   }
   for index, inst in circuit.instructions() {
     write(inst, inst.operation(), index, "")
+  }
+  // Rejects a physical qubit is assigned but never used by an instruction.
+  if unused.values().next() is Some(label) {
+    raise UnsupportedCircuit(
+      message="physical qubit \{label} has no instruction",
+    )
   }
   if !keys.is_empty() {
     declarations.push_iter(lines.iter())

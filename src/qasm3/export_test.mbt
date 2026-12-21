@@ -478,3 +478,23 @@ test "switch does not expose a measurement key missing on the unmatched path" {
   let result = Ok(@qasm3.serialize(circuit)) catch { e => Err(e) }
   assert_true(result is Err(@qasm3.UnsupportedInstruction(index=2, ..)))
 }
+
+///|
+test "mixed addressing keeps physical zero distinct from virtual wire zero" {
+  let source =
+    #|OPENQASM 3.1;
+    #|include "stdgates.inc";
+    #|qubit[2] q;
+    #|bit[2] out;
+    #|x q[0];
+    #|cx q[0], $0;
+    #|cx $0, $100;
+    #|out[0] = measure $100;
+    #|out[1] = measure q[1];
+  let exported = @qasm3.serialize(@qasm3.loads(source))
+  assert_eq(exported, source)
+  let restored = @qasm3.loads(exported)
+  let result = @simulator.StateVectorSimulator::new().run(restored)
+  assert_eq(result.records_for("out[0]"), [[[1]]])
+  assert_eq(result.records_for("out[1]"), [[[0]]])
+}

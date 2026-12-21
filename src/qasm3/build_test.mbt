@@ -282,3 +282,23 @@ test "switch reads signed bits in alias order and scopes case declarations" {
   let result = @simulator.StateVectorSimulator::new().run(circuit)
   assert_eq(result.records.to_array(), [1, 0, 0, 1])
 }
+
+///|
+test "hardware addresses share one wire across scopes and aliases" {
+  let source =
+    #|OPENQASM 3.1;
+    #|bit flag;
+    #|if (flag) { reset $100; }
+    #|qubit q;
+    #|let pair = q ++ $100;
+    #|barrier pair, $0;
+  let circuit = @qasm3.loads(source, max_wires=4)
+  assert_eq(circuit.qids().map(q => circuit.physical_qubit(q)), [
+    Some(100U),
+    None,
+    Some(0U),
+  ])
+  let ops = circuit.instructions().collect()
+  assert_eq(ops[1].targets().map(q => q.id()), [1U, 0U, 2U])
+  assert_true(load_error(source, max_wires=3).message.contains("wire limit"))
+}

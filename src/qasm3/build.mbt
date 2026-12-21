@@ -16,7 +16,7 @@ using @builder {
 
 ///|
 /// Load an executable qubit circuit from OpenQASM 3 source.
-/// The limits bound declared wires and work spent expanding gate calls.
+/// The limits bound circuit wires and work spent expanding gate calls.
 pub fn loads(
   source : String,
   max_wires~ : Int32 = 100_000,
@@ -42,7 +42,8 @@ priv struct Builder {
   indices : Map[String, () -> Int32]
   symbols : Map[String, Binding]
   ops : Array[@circuit.Instruction[@circuit.Qubit]]
-  mut nq : Int32
+  physical : Map[UInt32, Register]
+  mut virtual_count : Int32
   mut nc : Int32
   phases : Array[@circuit.ParamExpr]
   max_wires : Int32
@@ -60,7 +61,8 @@ fn Builder::build(
     indices: {},
     symbols: {},
     ops: [],
-    nq: 0,
+    physical: {},
+    virtual_count: 0,
     nc: 0,
     phases: [],
     max_wires,
@@ -83,7 +85,7 @@ fn Builder::build(
   }
   // Build circuit.
   try {
-    let qubits = Array::makei(b.nq, @builder.qubit_id)
+    let qubits = Array::makei(b.qubit_count(), @builder.qubit_id)
     let clbits = Array::makei(b.nc, @builder.clbit_id)
     let circuit = @circuit.Circuit::new(
       qubits,
@@ -91,12 +93,47 @@ fn Builder::build(
       qregs=b.registers(Quantum, qubits),
       cregs=b.registers(Classical, clbits),
     )
+    for address, r in b.physical {
+      circuit.set_physical_qubit(qubits[r.base], address)
+    }
     circuit.extend_ops(b.ops)
     circuit.set_global_phase(phase_sum(b.phases[:]))
     circuit
   } catch {
     e => raise program.span.build_error(@debug.to_string(e))
   }
+}
+
+///|
+fn Builder::qubit_count(b : Builder) -> Int32 {
+  b.virtual_count + b.physical.length()
+}
+
+///|
+fn Builder::hardware_qubit(
+  b : Builder,
+  text : StringView,
+  span : Span,
+) -> Selection raise BuildError {
+  let address = @string.parse_uint(text[1:], radix=10) catch {
+    _ => raise span.build_error("hardware qubit address exceeds UInt32")
+  }
+  if b.physical.get(address) is Some(r) {
+    return Single(r, 0)
+  }
+  let base = b.qubit_count()
+  guard base < b.max_wires - b.nc else {
+    raise span.build_error("wire limit exceeded")
+  }
+  let r : Register = {
+    kind: Quantum,
+    base,
+    size: 1,
+    scalar: true,
+    name: text.to_owned(),
+  }
+  b.physical[address] = r
+  Single(r, 0)
 }
 
 ///|
@@ -194,7 +231,7 @@ fn Builder::operation(
       b.measure(source, target.map(t => b.select(t.value, Classical)))
     Reset(source) => b.reset(source)
     Barrier(operands) => {
-      let wires = b.directive_wires(operands, b.nq)
+      let wires = b.directive_wires(operands, b.qubit_count())
       if !wires.is_empty() {
         b.budget.reserve(1, stmt.span.source_range())
         b.emit(Barrier, wires.map(@builder.qubit_id), stmt.span)
@@ -202,7 +239,11 @@ fn Builder::operation(
     }
     Delay(expr, operands) => {
       let duration = b.duration(expr)
-      let wires = b.directive_wires(operands, b.nq, reject_duplicates=true)
+      let wires = b.directive_wires(
+        operands,
+        b.qubit_count(),
+        reject_duplicates=true,
+      )
       b.budget.reserve(1, stmt.span.source_range())
       b.emit(Delay(duration), wires.map(@builder.qubit_id), stmt.span)
     }
@@ -260,10 +301,10 @@ fn Builder::register(
     _ => raise ty.span.build_error("expected a qubit or bit declaration")
   }
   let size = width.map(w => b.integer(w)).unwrap_or(1)
-  guard size > 0 && size <= b.max_wires - b.nq - b.nc else {
+  guard size > 0 && size <= b.max_wires - b.qubit_count() - b.nc else {
     raise ty.span.build_error("invalid register size or wire limit exceeded")
   }
-  let base = if kind == Quantum { b.nq } else { b.nc }
+  let base = if kind == Quantum { b.qubit_count() } else { b.nc }
   let r : @builder.Register = {
     kind,
     base,
@@ -273,7 +314,7 @@ fn Builder::register(
   }
   b.declare_symbol(name, Wires(r))
   if kind == Quantum {
-    b.nq += size
+    b.virtual_count += size
   } else {
     b.nc += size
   }
@@ -1088,14 +1129,22 @@ fn Builder::resolve_alias(
   formals~ : Map[String, GateFormal] = {},
 ) -> Selection raise BuildError {
   guard !parts.is_empty() else { raise name.span.build_error("empty alias") }
+  fn resolve(part : Spanned[Expr]) -> Selection raise BuildError {
+    match part.value {
+      Group(inner) => resolve(inner)
+      HardwareQubit(text) =>
+        b.operand({ value: Hardware(text), span: part.span, }, formals~)
+      _ => b.resolve_wires(wire_ref(part), formals)
+    }
+  }
   if parts is [part] {
-    return b.resolve_wires(wire_ref(part), formals)
+    return resolve(part)
   }
   let mut kind : WireKind? = None
   let seen = Map([])
   let items = []
   for part in parts {
-    let selected = b.resolve_wires(wire_ref(part), formals)
+    let selected = resolve(part)
     let current = selected.kind()
     guard kind is None || kind == Some(current) else {
       raise part.span.build_error(
@@ -1167,8 +1216,14 @@ fn Builder::operand(
 ) -> Selection raise BuildError {
   match operand.value {
     Register(r) => b.select(r, Quantum, formals~)
-    Hardware(_) =>
-      raise operand.span.build_error("hardware qubits are unsupported")
+    Hardware(text) => {
+      guard formals.is_empty() else {
+        raise operand.span.build_error(
+          "expected a qubit parameter of this gate",
+        )
+      }
+      b.hardware_qubit(text, operand.span)
+    }
   }
 }
 
