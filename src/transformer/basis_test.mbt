@@ -101,6 +101,7 @@ test "transformation keeps loop operands when identity gates disappear" {
   let a = @circuit.QubitId(5U)
   let b = @circuit.QubitId(2U)
   let body = @circuit.Circuit::new([a, b])
+  body.set_physical_qubit(a, 12U)
   body.append(@circuit.Instruction::new(Gate(@gate.Gate::standard(I)), [a]))
   body.append(@circuit.Instruction::new(Gate(@gate.Gate::standard(H)), [b]))
   let circuit = @circuit.Circuit::new([])
@@ -111,6 +112,7 @@ test "transformation keeps loop operands when identity gates disappear" {
     op.operation() is ControlFlow(ForLoop(loop_)) else {
     fail("expected one loop")
   }
+  assert_eq(transformed.physical_qubit(a), Some(12U))
   assert_eq(op.targets(), [a, b])
   assert_eq(loop_.count(), 3)
   assert_eq(loop_.body().map(i => i.operation().name()).collect(), ["u"])

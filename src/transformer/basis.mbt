@@ -18,12 +18,18 @@ pub fn[Q : Qid] transform_basis(
   circuit : Circuit[Q],
   basis : BasisGateSet,
 ) -> Circuit[Q] raise CircuitError {
+  let qubits = circuit.qids()
   let result = Circuit::new(
-    circuit.qids(),
+    qubits,
     clbits=circuit.clbits(),
     qregs=circuit.qregs(),
     cregs=circuit.cregs(),
   )
+  for q in qubits {
+    if circuit.physical_qubit(q) is Some(address) {
+      result.set_physical_qubit(q, address)
+    }
+  }
   result.set_global_phase(circuit.global_phase()) catch {
     e => raise CircuitError::Parameter(e)
   }
