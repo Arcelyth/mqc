@@ -5,7 +5,6 @@ using @builder {
   type NumberValue,
   type BitTest,
   type BuildError,
-  type GateFormal,
   type GateStep,
   type Modifiers,
   type NumericExpr,
@@ -37,10 +36,7 @@ pub(all) enum Binding {
 
 ///|
 priv struct Builder {
-  in_loop : Bool
-  // Active loop variables.
-  indices : Map[String, () -> Int32]
-  symbols : Map[String, Binding]
+  symbols : SymbolTable
   ops : Array[@circuit.Instruction[@circuit.Qubit]]
   physical : Map[UInt32, Register]
   mut virtual_count : Int32
@@ -57,9 +53,7 @@ fn Builder::build(
   max_instructions~ : Int32 = 100_000,
 ) -> @circuit.Circuit[@circuit.Qubit] raise BuildError {
   let b : Builder = {
-    in_loop: false,
-    indices: {},
-    symbols: {},
+    symbols: SymbolTable::new(),
     ops: [],
     physical: {},
     virtual_count: 0,
@@ -76,12 +70,8 @@ fn Builder::build(
   if program.version is Some(v) && !(v.value is ("3" | "3.0" | "3.1")) {
     raise v.span.build_error("unsupported OpenQASM version")
   }
-  // Add builtin gates.
-  for (name, gate) in @builder.builtin_gates {
-    b.symbols[name] = Gate(gate)
-  }
   for stmt in program.statements {
-    b.statement(stmt)
+    b.global_statement(stmt)
   }
   // Build circuit.
   try {
@@ -143,8 +133,8 @@ fn[I] Builder::registers(
   wires : Array[I],
 ) -> @circuit.RegisterData[I] {
   let mut data = @circuit.RegisterData::new()
-  for _, binding in self.symbols {
-    if binding is Wires(r) && r.kind == kind && !r.scalar {
+  for symbol in self.symbols.entries.values() {
+    if symbol is Decl(Wires(r)) && r.kind == kind && !r.scalar {
       data = data.add(
         r.name,
         ReadOnlyArray::from_array(wires[r.base:r.base + r.size]),
@@ -155,21 +145,7 @@ fn[I] Builder::registers(
 }
 
 ///|
-fn Builder::declare_symbol(
-  self : Builder,
-  name : Spanned[StringView],
-  value : Binding,
-) -> Unit raise BuildError {
-  let key = name.value.to_owned()
-  guard !self.symbols.contains(key) &&
-    @builder.math_constant(name.value) is None else {
-    raise name.span.build_error("'\{key}' is already declared")
-  }
-  self.symbols[key] = value
-}
-
-///|
-fn Builder::statement(
+fn Builder::global_statement(
   b : Builder,
   stmt : Spanned[Stmt],
 ) -> Unit raise BuildError {
@@ -179,13 +155,11 @@ fn Builder::statement(
         raise path.span.build_error("unsupported include \{path.value}")
       }
       for (name, gate) in @builder.standard_gates {
-        b.declare_symbol({ value: name[:], span: path.span, }, Gate(gate))
+        b.symbols.bind({ value: name[:], span: path.span, }, Decl(Gate(gate)))
       }
     }
     QuantumDecl(ty, name) | LegacyDecl(ty, name) => ignore(b.register(ty, name))
-    ClassicalDecl(ty, name, init) if ty.value is Duration =>
-      b.declare_symbol(name, b.constant_binding(ty, init))
-    ClassicalDecl(ty, name, init) => {
+    ClassicalDecl(ty, name, init) if !(ty.value is Duration) => {
       let target = b.register(ty, name)
       if init is Some(i) {
         guard i.value is Value({ value: Measure(source), .. }) else {
@@ -202,23 +176,28 @@ fn Builder::statement(
         raise w.span.build_error("expected a positive input width")
       }
       let param = @circuit.Parameter::new(name.value.to_owned())
-      b.declare_symbol(name, Constant({ value: param.expr(), integer: false, }))
+      b.symbols.bind(
+        name,
+        Decl(Constant({ value: param.expr(), integer: false, })),
+      )
     }
-    Constant(ty, name, init) =>
-      b.declare_symbol(name, b.constant_binding(ty, Some(init)))
-    Alias(name, parts) =>
-      b.declare_symbol(name, Alias(b.resolve_alias(name, parts)))
     GateDef(def) => b.define_gate(def)
-    _ => b.operation(stmt)
+    _ => b.statement(stmt)
   }
 }
 
 ///|
-fn Builder::operation(
+fn Builder::statement(
   b : Builder,
   stmt : Spanned[Stmt],
 ) -> Unit raise BuildError {
   match stmt.value {
+    ClassicalDecl(ty, name, init) if ty.value is Duration =>
+      b.symbols.bind(name, Decl(b.constant_binding(ty, init)))
+    Constant(ty, name, init) =>
+      b.symbols.bind(name, Const(b.constant_binding(ty, Some(init))))
+    Alias(name, parts) =>
+      b.symbols.bind(name, Decl(Alias(b.resolve_alias(name, parts))))
     Assignment(target, op, value) => {
       guard op.value is Assign && value.value is Measure(source) else {
         raise stmt.span.build_error(
@@ -248,17 +227,15 @@ fn Builder::operation(
       b.emit(Delay(duration), wires.map(@builder.qubit_id), stmt.span)
     }
     GateCall(call) => b.apply(call)
-    Scope(stmts) => b.scope(stmts)
+    Scope(_) => b.block(stmt)
     Box(width, body) => {
       let duration = width.map(expr => b.duration(expr))
       b.budget.reserve(1, stmt.span.source_range())
       let circuit = b.scope_body(body)
       b.append_block(stmt.span, c => c.box(circuit, duration?))
     }
-    // An unbraced branch or loop can consist of just one alias declaration.
-    Alias(name, parts) => ignore(b.resolve_alias(name, parts))
     Break | Continue => {
-      guard b.in_loop else {
+      guard b.symbols.scope.in_loop() else {
         raise stmt.span.build_error("loop jump outside a loop")
       }
       b.budget.reserve(1, stmt.span.source_range())
@@ -281,9 +258,8 @@ fn Builder::operation(
 fn Builder::duration(
   b : Builder,
   expr : Spanned[Expr],
-  formals~ : Map[String, GateFormal] = {},
 ) -> @circuit.Duration raise BuildError {
-  guard b.numeric_expr(expr, formals, 0) is Time(value, _) else {
+  guard b.numeric_expr(expr, 0) is Time(value, _) else {
     raise expr.span.build_error("expected a duration")
   }
   value.duration(expr.span.source_range())
@@ -312,7 +288,7 @@ fn Builder::register(
     name: name.value.to_owned(),
     scalar: width is None,
   }
-  b.declare_symbol(name, Wires(r))
+  b.symbols.bind(name, Decl(Wires(r)))
   if kind == Quantum {
     b.virtual_count += size
   } else {
@@ -389,9 +365,9 @@ fn Builder::emit(
 fn Builder::integer(
   b : Builder,
   expr : Spanned[Expr],
-  formals~ : Map[String, GateFormal] = {},
+  constant~ : Bool = false,
 ) -> Int32 raise BuildError {
-  let n = b.numeric_expr(expr, formals, 0).eval([])
+  let n = b.numeric_expr(expr, 0, constant~).eval([])
   guard n.integer && n.value is Constant(value) else {
     raise expr.span.build_error("expected a constant integer")
   }
@@ -418,8 +394,8 @@ fn arithmetic_op(
 fn Builder::numeric_expr(
   b : Builder,
   expr : Spanned[Expr],
-  formals : Map[String, GateFormal],
   depth : Int32,
+  constant~ : Bool = false,
 ) -> NumericExpr raise BuildError {
   guard depth < 256 else {
     raise expr.span.build_error("numeric expression is too deeply nested")
@@ -435,28 +411,29 @@ fn Builder::numeric_expr(
       Fixed(@builder.float_literal(text, expr.span.source_range()))
     Identifier(name) => {
       let key = name.to_owned()
-      match formals.get(key) {
-        Some(Angle(i)) => Parameter(i, expr.span.source_range())
-        Some(Qubit(_)) =>
+      if @builder.math_constant(name) is Some(value) {
+        return Fixed({
+          value: @circuit.ParamExpr::constant(value),
+          integer: false,
+        })
+      }
+      match b.symbols.resolve(key) {
+        Some(Formal(Angle(i))) => Parameter(i, expr.span.source_range())
+        Some(Formal(Qubit(_))) =>
           raise expr.span.build_error("qubit used as a numeric parameter")
-        None =>
-          if @builder.math_constant(name) is Some(value) {
-            Fixed({
-              value: @circuit.ParamExpr::constant(value),
-              integer: false,
-            })
-          } else if b.symbols.get(key) is Some(Constant(n)) {
-            Fixed(n)
-          } else if b.symbols.get(key) is Some(Duration(value)) {
-            Time(value, expr.span.source_range())
-          } else if b.indices.get(key) is Some(index) {
-            Fixed({
-              value: @circuit.ParamExpr::constant(index().to_double()),
-              integer: true,
-            })
-          } else {
-            raise expr.span.build_error("unknown numeric parameter '\{key}'")
-          }
+        Some(Const(Constant(n))) | Some(Decl(Constant(n))) => Fixed(n)
+        Some(Const(Duration(value))) | Some(Decl(Duration(value))) =>
+          Time(value, expr.span.source_range())
+        Some(Index(_)) if constant =>
+          raise expr.span.build_error(
+            "loop variable '\{key}' is not a constant",
+          )
+        Some(Index(index)) =>
+          Fixed({
+            value: @circuit.ParamExpr::constant(index().to_double()),
+            integer: true,
+          })
+        _ => raise expr.span.build_error("unknown numeric parameter '\{key}'")
       }
     }
     Call(name, args) => {
@@ -468,20 +445,20 @@ fn Builder::numeric_expr(
       Function(
         expr.span.source_range(),
         f,
-        b.numeric_expr(arg, formals, depth + 1),
+        b.numeric_expr(arg, depth + 1, constant~),
       )
     }
-    Group(e) => b.numeric_expr(e, formals, depth + 1)
+    Group(e) => b.numeric_expr(e, depth + 1, constant~)
     Unary({ value: Neg, .. }, { value: Literal(Integer(text)), .. }) =>
       Fixed(
         @builder.integer_literal(text, expr.span.source_range(), negative=true),
       )
     Unary({ value: Neg, .. }, e) =>
-      b.numeric_expr(e, formals, depth + 1).negative(expr.span.source_range())
+      b.numeric_expr(e, depth + 1, constant~).negative(expr.span.source_range())
     Binary(op, left, right) => {
       let operator = arithmetic_op(op)
-      let a = b.numeric_expr(left, formals, depth + 1)
-      let z = b.numeric_expr(right, formals, depth + 1)
+      let a = b.numeric_expr(left, depth + 1, constant~)
+      let z = b.numeric_expr(right, depth + 1, constant~)
       a.binary(operator, z, op.span.source_range())
     }
     _ => raise expr.span.build_error("unsupported numeric expression")
@@ -498,7 +475,7 @@ fn Builder::constant_binding(
     init.value is Value({ value: Expression(expr), .. }) else {
     raise ty.span.build_error("expected a constant initializer")
   }
-  let value = b.numeric_expr(expr, {}, 0)
+  let value = b.numeric_expr(expr, 0)
   if ty.value is Duration {
     guard value is Time(t, _) else {
       raise expr.span.build_error("expected a duration")
@@ -525,7 +502,6 @@ fn Builder::constant_binding(
 fn Builder::modifiers(
   b : Builder,
   call : GateApplication,
-  formals : Map[String, GateFormal],
 ) -> Modifiers raise BuildError {
   let controls = []
   let mut inverse = false
@@ -534,7 +510,7 @@ fn Builder::modifiers(
     match m.value {
       Inverse => inverse = !inverse
       Control(n) | NegativeControl(n) => {
-        let width = n.map(e => b.integer(e, formals~)).unwrap_or(1)
+        let width = n.map(e => b.integer(e)).unwrap_or(1)
         guard width > 0 && width <= call.operands.length() - controls.length() else {
           raise m.span.build_error("invalid number of control operands")
         }
@@ -544,7 +520,7 @@ fn Builder::modifiers(
         }
       }
       Power(expr) => {
-        let n = b.integer(expr, formals~)
+        let n = b.integer(expr)
         let count = n.to_int64().abs() * repetitions.to_int64()
         guard count <= 2147483647L else {
           raise m.span.build_error("gate power is too large")
@@ -563,13 +539,12 @@ fn Builder::modifiers(
 fn Builder::resolve_call(
   b : Builder,
   call : GateApplication,
-  formals : Map[String, GateFormal],
 ) -> ResolvedCall raise BuildError {
   if call.duration is Some(d) {
     raise d.span.build_error("gate durations are unsupported")
   }
   let name = call.name.value.to_owned()
-  guard !formals.contains(name) && b.symbols.get(name) is Some(Gate(gate)) else {
+  guard b.symbols.resolve(name) is Some(Decl(Gate(gate))) else {
     raise call.name.span.build_error("unknown gate '\{name}'")
   }
   let args = call.arguments.map(a => a.value).unwrap_or([])
@@ -578,7 +553,7 @@ fn Builder::resolve_call(
       "gate '\{name}' expects \{gate.params} parameters",
     )
   }
-  let modifiers = b.modifiers(call, formals)
+  let modifiers = b.modifiers(call)
   let arity = gate.qubits + modifiers.controls.length()
   guard call.operands.length() == arity else {
     raise call.name.span.build_error(
@@ -588,52 +563,38 @@ fn Builder::resolve_call(
   {
     name,
     gate,
-    arguments: args.map(e => b.numeric_expr(e, formals, 0)),
+    arguments: args.map(e => b.numeric_expr(e, 0)),
     modifiers,
     span: call.name.span.source_range(),
   }
 }
 
 ///|
-fn formal_names(
-  names : Array[Spanned[StringView]],
-  formals : Map[String, GateFormal],
-  kind : (Int32) -> GateFormal,
-) -> Unit raise BuildError {
-  for i, name in names {
-    let key = name.value.to_owned()
-    guard !formals.contains(key) && @builder.math_constant(name.value) is None else {
-      raise name.span.build_error(
-        "duplicate or reserved gate parameter '\{key}'",
-      )
-    }
-    formals[key] = kind(i)
-  }
-}
-
-///|
-fn Builder::define_gate(
+fn Builder::gate_body(
   b : Builder,
   def : GateDefinition,
-) -> Unit raise BuildError {
-  let formals = Map([])
-  formal_names(def.parameters, formals, i => Angle(i))
-  formal_names(def.qubits, formals, i => {
+) -> Array[@builder.BodyCall] raise BuildError {
+  b.symbols.enter(Definition)
+  defer b.symbols.leave()
+  for i, name in def.parameters {
+    b.symbols.bind(name, Formal(Angle(i)))
+  }
+  for i, name in def.qubits {
     let wire : Register = {
-      name: def.qubits[i].value.to_owned(),
+      name: name.value.to_owned(),
       kind: Quantum,
       base: i,
       size: 1,
       scalar: true,
     }
-    Qubit(Single(wire, 0))
-  })
+    b.symbols.bind(name, Formal(Qubit(Single(wire, 0))))
+  }
   let body : Array[@builder.BodyCall] = []
   for stmt in def.body.value {
     match stmt.value {
       GateCall(app) => {
-        let call = b.resolve_call(app, formals)
-        let operands = app.operands.map(o => b.operand(o, formals~))
+        let call = b.resolve_call(app)
+        let operands = app.operands.map(o => b.operand(o))
         let lanes = @builder.broadcast_width(operands, call.span)
         for lane in 0..<lanes {
           let ids = operands.map(o => o.wire(lane))
@@ -641,18 +602,10 @@ fn Builder::define_gate(
           body.push(Apply(call, ids))
         }
       }
-      Alias(name, parts) => {
-        let key = name.value.to_owned()
-        guard !formals.contains(key) &&
-          @builder.math_constant(name.value) is None else {
-          raise name.span.build_error(
-            "duplicate or reserved gate parameter '\{key}'",
-          )
-        }
-        formals[key] = Qubit(b.resolve_alias(name, parts, formals~))
-      }
+      Alias(name, parts) =>
+        b.symbols.bind(name, Formal(Qubit(b.resolve_alias(name, parts))))
       Barrier(operands) => {
-        let wires = b.directive_wires(operands, def.qubits.length(), formals~)
+        let wires = b.directive_wires(operands, def.qubits.length())
         if !wires.is_empty() {
           body.push(Directive(Barrier, wires, stmt.span.source_range()))
         }
@@ -661,15 +614,10 @@ fn Builder::define_gate(
         let wires = b.directive_wires(
           operands,
           def.qubits.length(),
-          formals~,
           reject_duplicates=true,
         )
         body.push(
-          Directive(
-            Delay(b.duration(expr, formals~)),
-            wires,
-            stmt.span.source_range(),
-          ),
+          Directive(Delay(b.duration(expr)), wires, stmt.span.source_range()),
         )
       }
       _ =>
@@ -678,19 +626,30 @@ fn Builder::define_gate(
         )
     }
   }
-  b.declare_symbol(
+  body
+}
+
+///|
+fn Builder::define_gate(
+  b : Builder,
+  def : GateDefinition,
+) -> Unit raise BuildError {
+  let body = b.gate_body(def)
+  b.symbols.bind(
     def.name,
-    Gate({
-      params: def.parameters.length(),
-      qubits: def.qubits.length(),
-      body: Defined(body),
-    }),
+    Decl(
+      Gate({
+        params: def.parameters.length(),
+        qubits: def.qubits.length(),
+        body: Defined(body),
+      }),
+    ),
   )
 }
 
 ///|
 fn Builder::apply(b : Builder, app : GateApplication) -> Unit raise BuildError {
-  let call = b.resolve_call(app, {})
+  let call = b.resolve_call(app)
   let operands = app.operands.map(o => b.operand(o))
   let lanes = @builder.broadcast_width(operands, call.span)
   // Expand once, then reuse the same gates across all register lanes.
@@ -734,7 +693,7 @@ fn Builder::add_phase(
     return
   }
   // A phase following a possible jump must stay at its original position.
-  if b.in_loop && b.ops.iter().any(i => i.jumps()) {
+  if b.symbols.scope.in_loop() && b.ops.iter().any(i => i.jumps()) {
     let phase = @circuit.GlobalPhase::instruction(angle) catch {
       e => raise span.build_error(@debug.to_string(e))
     }
@@ -820,10 +779,11 @@ fn Builder::scope_body(
 fn Builder::block_body(
   b : Builder,
   stmt : Spanned[Stmt]?,
+  kind~ : ScopeKind = Block,
 ) -> @circuit.Circuit[@circuit.Qubit] raise BuildError {
   guard stmt is Some(s) else { return try! @circuit.Circuit::new([]) }
   let sub = { ..b, ops: [], phases: [], }
-  sub.operation(s)
+  sub.block(s, kind~)
   sub.finish_block(s.span)
 }
 
@@ -851,7 +811,7 @@ fn Builder::branch(
   // Integer loop indices are known when each iteration is built.
   if cond.value is Binary(op, left, right) &&
     left.value is Identifier(name) &&
-    b.indices.contains(name.to_owned()) {
+    b.symbols.resolve(name.to_owned()) is Some(Index(_)) {
     let a = b.integer(left)
     let z = b.integer(right)
     let take = match op.value {
@@ -864,9 +824,9 @@ fn Builder::branch(
       _ => raise op.span.build_error("expected an integer comparison")
     }
     if take {
-      b.operation(yes)
+      b.block(yes)
     } else if no is Some(other) {
-      b.operation(other)
+      b.block(other)
     }
     return
   }
@@ -914,8 +874,6 @@ fn Builder::switch(
 ) -> Unit raise BuildError {
   b.budget.reserve(1, cond.span.source_range())
   let target = b.switch_target(cond)
-  // Case labels must be constant even when the loop index is known.
-  let constants = if b.indices.is_empty() { b } else { { ..b, indices: {}, } }
   let cases = []
   let mut default = None
   for arm in arms {
@@ -924,7 +882,7 @@ fn Builder::switch(
     }
     match arm.value {
       Case(values, body) => {
-        let labels = values.map(v => constants.integer(v))
+        let labels = values.map(v => b.integer(v, constant=true))
         cases.push((labels, b.scope_body(body)))
       }
       Default(body) => default = Some(b.scope_body(body))
@@ -944,8 +902,7 @@ fn Builder::while_loop(
 ) -> Unit raise BuildError {
   b.budget.reserve(1, cond.span.source_range())
   let condition = b.predicate(cond, 0)
-  let loop_builder = { ..b, in_loop: true, }
-  let circuit = loop_builder.block_body(Some(body))
+  let circuit = b.block_body(Some(body), kind=Loop)
   b.append_block(cond.span, c => {
     c.while_loop(condition, circuit, max_iterations=MAX_ITERATIONS)
   })
@@ -1016,22 +973,23 @@ fn Builder::for_loop(
   if count == 0 {
     return
   }
-  let key = name.value.to_owned()
-  guard !b.symbols.contains(key) &&
-    !b.indices.contains(key) &&
-    @builder.math_constant(name.value) is None else {
-    raise name.span.build_error("loop variable is already declared")
-  }
   // Build the first iteration once. A read in any nested block also counts.
   let mut used = false
-  let mut current = value(0)
-  b.indices[key] = () => {
-    used = true
-    current
+  fn iteration(current : Int32) -> Builder raise BuildError {
+    b.symbols.enter(Loop)
+    defer b.symbols.leave()
+    b.symbols.bind(
+      name,
+      Index(() => {
+        used = true
+        current
+      }),
+    )
+    let sub = { ..b, ops: [], phases: [], }
+    sub.block_contents(body)
+    sub
   }
-  defer b.indices.remove(key)
-  let first = { ..b, in_loop: true, ops: [], phases: [], }
-  first.operation(body)
+  let first = iteration(value(0))
   if !used {
     let circuit = first.finish_block(body.span)
     b.append_block(domain.span, c => c.for_loop(count, circuit))
@@ -1040,10 +998,7 @@ fn Builder::for_loop(
   b.budget.reserve(count, domain.span.source_range())
   let iterations = [first]
   for i in 1..<count {
-    current = value(i)
-    let iteration = { ..first, ops: [], phases: [], }
-    iteration.operation(body)
-    iterations.push(iteration)
+    iterations.push(iteration(value(i)))
   }
   if iterations.iter().any(it => it.ops.iter().any(op => op.jumps())) {
     let bodies = iterations.map(it => it.finish_block(body.span))
@@ -1070,37 +1025,28 @@ fn Builder::append_block(
 }
 
 ///|
-/// Restore names shadowed by local declarations when leaving the block.
-fn Builder::scope(
+fn Builder::block_contents(
   b : Builder,
-  stmts : Array[Spanned[Stmt]],
+  body : Spanned[Stmt],
 ) -> Unit raise BuildError {
-  let previous = Map([])
-  for stmt in stmts {
-    let (name, binding) : (Spanned[StringView], Binding) = match stmt.value {
-      Alias(name, parts) => (name, Alias(b.resolve_alias(name, parts)))
-      ClassicalDecl(ty, name, init) if ty.value is Duration =>
-        (name, b.constant_binding(ty, init))
-      Constant(ty, name, init) => (name, b.constant_binding(ty, Some(init)))
-      _ => {
-        b.operation(stmt)
-        continue
-      }
+  if body.value is Scope(stmts) {
+    for stmt in stmts {
+      b.statement(stmt)
     }
-    let key = name.value.to_owned()
-    guard !previous.contains(key) && @builder.math_constant(name.value) is None else {
-      raise name.span.build_error("'\{key}' is already declared")
-    }
-    previous[key] = b.symbols.get(key)
-    b.symbols[key] = binding
+  } else {
+    b.statement(body)
   }
-  for key, old in previous {
-    if old is Some(value) {
-      b.symbols[key] = value
-    } else {
-      b.symbols.remove(key)
-    }
-  }
+}
+
+///|
+fn Builder::block(
+  b : Builder,
+  body : Spanned[Stmt],
+  kind~ : ScopeKind = Block,
+) -> Unit raise BuildError {
+  b.symbols.enter(kind)
+  defer b.symbols.leave()
+  b.block_contents(body)
 }
 
 ///|
@@ -1126,15 +1072,14 @@ fn Builder::resolve_alias(
   b : Builder,
   name : Spanned[StringView],
   parts : Array[Spanned[Expr]],
-  formals~ : Map[String, GateFormal] = {},
 ) -> Selection raise BuildError {
   guard !parts.is_empty() else { raise name.span.build_error("empty alias") }
   fn resolve(part : Spanned[Expr]) -> Selection raise BuildError {
     match part.value {
       Group(inner) => resolve(inner)
       HardwareQubit(text) =>
-        b.operand({ value: Hardware(text), span: part.span, }, formals~)
-      _ => b.resolve_wires(wire_ref(part), formals)
+        b.operand({ value: Hardware(text), span: part.span, })
+      _ => b.resolve_wires(wire_ref(part))
     }
   }
   if parts is [part] {
@@ -1168,25 +1113,20 @@ fn Builder::resolve_alias(
 fn Builder::resolve_wires(
   b : Builder,
   ref_ : LValue,
-  formals : Map[String, GateFormal],
 ) -> Selection raise BuildError {
   let key = ref_.name.value.to_owned()
-  let mut selected : Selection = if !formals.is_empty() {
-    guard formals.get(key) is Some(Qubit(q)) else {
+  let mut selected : Selection = match b.symbols.resolve(key) {
+    Some(Formal(Qubit(q))) => q
+    Some(Decl(Wires(r))) => if r.scalar { Single(r, 0) } else { Whole(r) }
+    Some(Decl(Alias(a))) => a
+    _ if b.symbols.scope.kind is Definition =>
       raise ref_.name.span.build_error(
         "expected a qubit parameter of this gate",
       )
-    }
-    q
-  } else {
-    match b.symbols.get(key) {
-      Some(Wires(r)) => if r.scalar { Single(r, 0) } else { Whole(r) }
-      Some(Alias(a)) => a
-      _ => raise ref_.name.span.build_error("unknown wire '\{key}'")
-    }
+    _ => raise ref_.name.span.build_error("unknown wire '\{key}'")
   }
   for idx in ref_.indices {
-    selected = b.slice(selected, idx, formals)
+    selected = b.slice(selected, idx)
   }
   selected
 }
@@ -1196,9 +1136,8 @@ fn Builder::select(
   b : Builder,
   ref_ : LValue,
   kind : WireKind,
-  formals~ : Map[String, GateFormal] = {},
 ) -> Selection raise BuildError {
-  let selected = b.resolve_wires(ref_, formals)
+  let selected = b.resolve_wires(ref_)
   guard selected.kind() == kind else {
     let expected = if kind == Quantum { "qubit" } else { "bit" }
     raise ref_.name.span.build_error(
@@ -1212,12 +1151,11 @@ fn Builder::select(
 fn Builder::operand(
   b : Builder,
   operand : Spanned[Operand],
-  formals~ : Map[String, GateFormal] = {},
 ) -> Selection raise BuildError {
   match operand.value {
-    Register(r) => b.select(r, Quantum, formals~)
+    Register(r) => b.select(r, Quantum)
     Hardware(text) => {
-      guard formals.is_empty() else {
+      guard !(b.symbols.scope.kind is Definition) else {
         raise operand.span.build_error(
           "expected a qubit parameter of this gate",
         )
@@ -1232,7 +1170,6 @@ fn Builder::directive_wires(
   b : Builder,
   operands : Array[Spanned[Operand]],
   count : Int32,
-  formals~ : Map[String, GateFormal] = {},
   reject_duplicates~ : Bool = false,
 ) -> Array[Int32] raise BuildError {
   if operands.is_empty() {
@@ -1240,7 +1177,7 @@ fn Builder::directive_wires(
   }
   let wires = Map([])
   for operand in operands {
-    let selected = b.operand(operand, formals~)
+    let selected = b.operand(operand)
     for lane in 0..<selected.width() {
       let wire = selected.wire(lane)
       if reject_duplicates && wires.contains(wire) {
@@ -1259,14 +1196,13 @@ fn Builder::slice(
   b : Builder,
   source : Selection,
   idx : Spanned[IndexList],
-  formals : Map[String, GateFormal],
 ) -> Selection raise BuildError {
   guard !(source is Single(_, _)) else {
     raise idx.span.build_error("cannot index a scalar wire")
   }
   let n = source.width()
   fn index(e : Spanned[Expr]) -> Int32 raise BuildError {
-    let i = b.integer(e, formals~)
+    let i = b.integer(e)
     guard i >= -n && i < n else {
       raise e.span.build_error("wire index out of bounds")
     }
@@ -1298,7 +1234,7 @@ fn Builder::slice(
       )
     }
     Items([Range({ value: bounds, .. })]) => {
-      let step = bounds.step.map(e => b.integer(e, formals~)).unwrap_or(1)
+      let step = bounds.step.map(e => b.integer(e)).unwrap_or(1)
       guard step != 0 else { raise idx.span.build_error("zero slice step") }
       let start = bounds.start
         .map(index)
