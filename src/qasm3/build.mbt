@@ -169,11 +169,8 @@ fn Builder::global_statement(
       }
     }
     Input(ty, name) => {
-      guard ty.value is (Float(width) | Angle(width)) else {
+      guard b.resolve_type(ty) is (Float(_) | Angle(_)) else {
         raise ty.span.build_error("expected a float or angle input")
-      }
-      if width is Some(w) && b.integer(w) <= 0 {
-        raise w.span.build_error("expected a positive input width")
       }
       let param = @circuit.Parameter::new(name.value.to_owned())
       b.symbols.bind(
@@ -266,19 +263,27 @@ fn Builder::duration(
 }
 
 ///|
+fn Builder::resolve_type(
+  b : Builder,
+  ty : Spanned[Type],
+) -> @semantic.Type raise BuildError {
+  resolve_type(ty, expr => b.integer(expr, constant=true))
+}
+
+///|
 fn Builder::register(
   b : Builder,
   ty : Spanned[Type],
   name : Spanned[StringView],
 ) -> Selection raise BuildError {
-  let (kind, width) : (WireKind, Spanned[Expr]?) = match ty.value {
-    Qubit(w) | QReg(w) => (Quantum, w)
-    Bit(w) | CReg(w) => (Classical, w)
+  let (kind, width) : (WireKind, Int32?) = match b.resolve_type(ty) {
+    Qubit(w) => (Quantum, w)
+    Bit(w) => (Classical, w)
     _ => raise ty.span.build_error("expected a qubit or bit declaration")
   }
-  let size = width.map(w => b.integer(w)).unwrap_or(1)
-  guard size > 0 && size <= b.max_wires - b.qubit_count() - b.nc else {
-    raise ty.span.build_error("invalid register size or wire limit exceeded")
+  let size = width.unwrap_or(1)
+  guard size <= b.max_wires - b.qubit_count() - b.nc else {
+    raise ty.span.build_error("wire limit exceeded")
   }
   let base = if kind == Quantum { b.qubit_count() } else { b.nc }
   let r : @builder.Register = {
@@ -302,6 +307,17 @@ fn Builder::register(
 }
 
 ///|
+/// Measuring a single qubit produces a scalar bit. Measuring a register
+/// produces a bit register of the same length.
+fn bit_type(wires : Selection) -> @semantic.Type {
+  if wires is Single(_, _) {
+    Bit(None)
+  } else {
+    Bit(Some(wires.width()))
+  }
+}
+
+///|
 fn Builder::measure(
   b : Builder,
   source : Spanned[Operand],
@@ -309,7 +325,7 @@ fn Builder::measure(
 ) -> Unit raise BuildError {
   let qs = b.operand(source)
   let width = qs.width()
-  if target is Some(t) && t.width() != width {
+  if target is Some(t) && !bit_type(qs).can_assign_to(bit_type(t)) {
     raise source.span.build_error("measurement widths must match")
   }
   b.budget.reserve(width, source.span.source_range())
@@ -475,8 +491,9 @@ fn Builder::constant_binding(
     init.value is Value({ value: Expression(expr), .. }) else {
     raise ty.span.build_error("expected a constant initializer")
   }
+  let target = b.resolve_type(ty)
   let value = b.numeric_expr(expr, 0)
-  if ty.value is Duration {
+  if target is Duration {
     guard value is Time(t, _) else {
       raise expr.span.build_error("expected a duration")
     }
@@ -486,14 +503,22 @@ fn Builder::constant_binding(
   guard n.value is Constant(number) else {
     raise init.span.build_error("expected a constant value")
   }
-  let value = match ty.value {
-    Int(None) if n.integer => n
-    UInt(None) if n.integer && number >= 0 => n
-    Float(None) => { ..n, integer: false, }
-    _ =>
-      raise ty.span.build_error(
-        "expected an unsized int, uint or float constant with a matching value",
-      )
+  let value = match target {
+    Int(_) | UInt(_) if n.integer => {
+      guard target.fits_integer(number.to_int()) else {
+        raise expr.span.build_error("constant does not fit its integer type")
+      }
+      n
+    }
+    Float(None) | Float(Some(64)) => { ..n, integer: false, }
+    Float(Some(32)) => {
+      let rounded = Float::from_double(number).to_double()
+      guard rounded.is_finite() else {
+        raise expr.span.build_error("constant exceeds float[32] range")
+      }
+      { value: @circuit.ParamExpr::constant(rounded), integer: false, }
+    }
+    _ => raise ty.span.build_error("unsupported constant type or initializer")
   }
   Constant(value)
 }
@@ -845,15 +870,16 @@ fn Builder::switch_target(
   match expr.value {
     Group(inner) => b.switch_target(inner)
     Cast(ty, arg) => {
-      let size = match ty.value {
-        Int(size) | UInt(size) => size
-        _ => raise ty.span.build_error("expected an integer switch target")
+      let target = b.resolve_type(ty)
+      guard target is (Int(size) | UInt(size)) else {
+        raise ty.span.build_error("expected an integer switch target")
       }
       let bits = b.select(wire_ref(arg), Classical)
-      if size is Some(n) && b.integer(n) != bits.width() {
+      // An unsized switch selector already uses the circuit's Int32 conversion.
+      if size is Some(_) && !bit_type(bits).can_cast_to(target) {
         raise ty.span.build_error("integer width must match the selected bits")
       }
-      let signed = ty.value is Int(_) && (size is Some(_) || bits.width() == 32)
+      let signed = target is Int(_) && (size is Some(_) || bits.width() == 32)
       guard bits.width() <= (if signed { 32 } else { 31 }) else {
         raise arg.span.build_error("switch target exceeds Int32")
       }
@@ -914,13 +940,15 @@ fn Builder::while_loop(
 fn Builder::loop_values(
   b : Builder,
   domain : Spanned[Iteration],
-  unsigned : Bool,
+  ty : @semantic.Type,
 ) -> (Int32, (Int32) -> Int32) raise BuildError {
   match domain.value {
     Set(items) => {
       let values = items.map(e => b.integer(e))
-      guard !unsigned || !values.iter().any(n => n < 0) else {
-        raise domain.span.build_error("negative value for uint loop variable")
+      guard values.iter().all(n => ty.fits_integer(n)) else {
+        raise domain.span.build_error(
+          "value does not fit the loop variable type",
+        )
       }
       (values.length(), i => values[i])
     }
@@ -947,8 +975,10 @@ fn Builder::loop_values(
         (start + step * i.to_int64()).to_int()
       }
       let n = count.to_int()
-      if unsigned && n > 0 && (start < 0 || value(n - 1) < 0) {
-        raise domain.span.build_error("negative value for uint loop variable")
+      if n > 0 && (!ty.fits_integer(value(0)) || !ty.fits_integer(value(n - 1))) {
+        raise domain.span.build_error(
+          "value does not fit the loop variable type",
+        )
       }
       (n, value)
     }
@@ -965,10 +995,11 @@ fn Builder::for_loop(
   domain : Spanned[Iteration],
   body : Spanned[Stmt],
 ) -> Unit raise BuildError {
-  guard ty.value is (Int(None) | UInt(None)) else {
+  let index_type = b.resolve_type(ty)
+  guard index_type is (Int(_) | UInt(_)) else {
     raise ty.span.build_error("expected int or uint loop variable")
   }
-  let (count, value) = b.loop_values(domain, ty.value is UInt(_))
+  let (count, value) = b.loop_values(domain, index_type)
   b.budget.reserve(1, domain.span.source_range())
   if count == 0 {
     return

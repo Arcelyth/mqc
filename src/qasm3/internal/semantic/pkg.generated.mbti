@@ -1,0 +1,38 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "Arcelyth/mqc/qasm3/internal/semantic"
+
+// Values
+
+// Errors
+
+// Types and methods
+#derive(Eq)
+pub(all) enum Shape {
+  Sizes(ReadOnlyArray[Int32])
+  Rank(Int32)
+}
+
+#derive(Eq)
+pub(all) enum Type {
+  Bool
+  Bit(Int32?)
+  Int(Int32?)
+  UInt(Int32?)
+  Float(Int32?)
+  Angle(Int32?)
+  Complex(Int32?)
+  Duration
+  Stretch
+  Qubit(Int32?)
+  ArrayType(Type, ReadOnlyArray[Int32])
+  ArrayRef(Type, Shape, mutable~ : Bool)
+  Void
+}
+pub fn Type::can_assign_to(Self, Self) -> Bool
+pub fn Type::can_cast_to(Self, Self) -> Bool
+pub fn Type::can_promote_to(Self, Self) -> Bool
+pub fn Type::fits_integer(Self, Int32) -> Bool
+
+// Type aliases
+
+// Traits
