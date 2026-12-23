@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "Arcelyth/mqc/maths"
 
 import {
@@ -101,9 +101,7 @@ pub fn[T : @debug.Debug] Matrix::to_repr(Self[T]) -> @debug.Repr
 pub fn[T] Matrix::to_tensor(Self[T]) -> Tensor[T]
 
 #derive(Eq, @debug.Debug)
-pub struct Shape {
-  // private fields
-}
+type Shape
 pub fn Shape::equal(Self, Self) -> Bool
 pub fn Shape::from_signed(ArrayView[Int32]) -> Self raise ShapeError
 #alias("_[_]")

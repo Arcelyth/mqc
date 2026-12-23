@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "Arcelyth/mqc/circuit"
 
 import {
@@ -200,15 +200,15 @@ pub(all) struct QubitId(UInt32)
 pub fn QubitId::compare(Self, Self) -> Int32
 pub fn QubitId::dim(Self) -> UInt32
 pub fn QubitId::equal(Self, Self) -> Bool
+pub fn QubitId::ge(Self, Self) -> Bool
+pub fn QubitId::gt(Self, Self) -> Bool
 pub fn QubitId::hash(Self) -> Int32
 pub fn QubitId::hash_combine(Self, Hasher) -> Unit
 pub fn QubitId::id(Self) -> UInt32
+pub fn QubitId::le(Self, Self) -> Bool
+pub fn QubitId::lt(Self, Self) -> Bool
 pub fn QubitId::name(Self) -> String
 pub fn QubitId::not_equal(Self, Self) -> Bool
-pub fn QubitId::op_ge(Self, Self) -> Bool
-pub fn QubitId::op_gt(Self, Self) -> Bool
-pub fn QubitId::op_le(Self, Self) -> Bool
-pub fn QubitId::op_lt(Self, Self) -> Bool
 pub fn QubitId::output(Self, &Logger) -> Unit
 pub fn QubitId::to_repr(Self) -> @debug.Repr
 pub fn QubitId::to_string(Self) -> String
@@ -241,9 +241,7 @@ pub fn[I] RegisterData::iter(Self[I]) -> Iter[(String, ReadOnlyArray[I])]
 pub fn[I : Eq + Hash] RegisterData::merge(Self[I], Self[I]) -> Self[I]
 pub fn[I] RegisterData::new() -> Self[I]
 
-pub struct Registry[I] {
-  // private fields
-}
+type Registry[I]
 pub fn[I : Id] Registry::add(Self[I], I) -> Self[I] raise CircuitError
 pub fn[I] Registry::at(Self[I], Int32) -> I?
 pub fn[I : Id] Registry::check_registers(Self[I], RegisterData[I]) -> Unit raise CircuitError
@@ -299,7 +297,7 @@ pub(open) trait NoiseModel {
   fn after_gate(Self, @gate.Gate, ArrayView[Int32]) -> Array[(@qinfo.Channel, Array[Int32])] raise CircuitError
 }
 
-pub(open) trait Qid : Id {
+pub(open) trait Qid : Id + Eq {
   fn dim(Self) -> UInt32
   fn is_dim(Self, UInt32) -> Bool = _
 }

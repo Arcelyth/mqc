@@ -10,8 +10,8 @@ pub(all) suberror ShapeError {
 
 ///|
 #derive(Eq, @debug.Debug)
-pub struct Shape {
-  priv dimensions : ReadOnlyArray[UInt32]
+struct Shape {
+  dimensions : ReadOnlyArray[UInt32]
 }
 
 ///|

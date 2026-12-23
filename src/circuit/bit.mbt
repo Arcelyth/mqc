@@ -103,7 +103,7 @@ pub extend QubitId with Eq::{equal, not_equal}
 pub extend QubitId with Hash::{hash, hash_combine}
 
 ///|
-pub extend QubitId with Compare::{compare, op_lt, op_le, op_gt, op_ge}
+pub extend QubitId with Compare::{compare, lt, le, gt, ge}
 
 ///|
 pub extend QubitId with Debug::{to_repr}

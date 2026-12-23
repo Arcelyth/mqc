@@ -7,7 +7,7 @@ pub(open) trait Id: Eq + Hash {
 ///|
 /// Identifies a quantum object. Equal IDs must have the same, fixed dimension.
 /// Dimensions must be at least two.
-pub(open) trait Qid: Id {
+pub(open) trait Qid: Id + Eq {
   fn dim(Self) -> UInt32
   fn is_dim(Self, UInt32) -> Bool = _
 }

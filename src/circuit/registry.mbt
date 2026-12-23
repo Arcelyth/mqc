@@ -1,8 +1,8 @@
 ///|
 /// Assign each identifier a stable index in registration order.
-pub struct Registry[I] {
-  priv items : Array[I]
-  priv indices : @hashmap.HashMap[I, Int32]
+struct Registry[I] {
+  items : Array[I]
+  indices : @hashmap.HashMap[I, Int32]
 }
 
 ///|
