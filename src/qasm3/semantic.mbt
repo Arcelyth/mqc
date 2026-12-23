@@ -95,7 +95,7 @@ fn expr_type(
         Some(Decl(Wires(r))) =>
           wire_type(r.kind, if r.scalar { None } else { Some(r.size) })
         Some(Decl(Alias(a))) | Some(Formal(Qubit(a))) => selection_type(a)
-        Some(Index(_, ty)) | Some(Typed(ty)) => ty
+        Some(Index(_, ty)) | Some(Typed(ty)) | Some(Local(ty, _)) => ty
         _ => eval_name(symbols, name, expr.span, false).ty()
       }
     Group(e) => infer(e)
@@ -216,14 +216,8 @@ fn binary_type(
 }
 
 ///|
-/// A compound assignment applies the operator first. Its result must fit
-/// the destination under the same conversion rules as a plain assignment.
-fn check_assignment(
-  op : Spanned[AssignOp],
-  target : @semantic.Type,
-  source : @semantic.Type,
-) -> Unit raise @builder.BuildError {
-  let binary : BinaryOp? = match op.value {
+fn assignment_binary(op : AssignOp) -> BinaryOp? {
+  match op {
     Assign | BitNot => None
     Add => Some(Add)
     Sub => Some(Sub)
@@ -237,7 +231,17 @@ fn check_assignment(
     ShiftLeft => Some(ShiftLeft)
     ShiftRight => Some(ShiftRight)
   }
-  let result = if binary is Some(value) {
+}
+
+///|
+/// A compound assignment applies the operator first. Its result must fit
+/// the destination under the same conversion rules as a plain assignment.
+fn check_assignment(
+  op : Spanned[AssignOp],
+  target : @semantic.Type,
+  source : @semantic.Type,
+) -> Unit raise @builder.BuildError {
+  let result = if assignment_binary(op.value) is Some(value) {
     binary_type({ value, span: op.span, }, target, source)
   } else if op.value is BitNot {
     unary_type({ value: BitNot, span: op.span, }, source)
@@ -262,19 +266,24 @@ fn loop_type(
 }
 
 ///|
-fn contains_exit(stmt : Spanned[Stmt]) -> Bool {
+fn needs_interpreter(stmt : Spanned[Stmt]) -> Bool {
   match stmt.value {
-    Return(_) | Break | Continue => true
-    Scope(stmts) => stmts.iter().any(contains_exit)
+    Return(_)
+    | Break
+    | Continue
+    | ClassicalDecl(_, _, _)
+    | Assignment(_, _, _) => true
+    Scope(stmts) => stmts.iter().any(needs_interpreter)
     If(_, yes, no) =>
-      contains_exit(yes) || (no is Some(other) && contains_exit(other))
-    For(_, _, _, body) | While(_, body) => contains_exit(body)
+      needs_interpreter(yes) || (no is Some(other) && needs_interpreter(other))
+    For(_, _, _, body) | While(_, body) => needs_interpreter(body)
     Switch(_, arms) =>
       arms
       .iter()
       .any(arm => {
         match arm.value {
-          Case(_, body) | Default(body) => body.value.iter().any(contains_exit)
+          Case(_, body) | Default(body) =>
+            body.value.iter().any(needs_interpreter)
         }
       })
     _ => false
@@ -291,7 +300,15 @@ fn check_returns(
   symbols.enter(Definition)
   defer symbols.leave()
   for i, p in def.parameters {
-    symbols.bind(p.value.name, Typed(params[i]))
+    let ty = params[i]
+    symbols.bind(
+      p.value.name,
+      if ty is Qubit(_) {
+        Typed(ty)
+      } else {
+        Local(ty, Ref(None))
+      },
+    )
   }
   let paths = check_sequence(symbols, def.body.value, result)
   if !(result is Void) && !(paths is Returns) {
@@ -421,15 +438,14 @@ fn check_statement(
       MayJump
     }
     _ => {
-      check_local_decl(symbols, stmt)
+      check_local_statement(symbols, stmt)
       FallsThrough
     }
   }
 }
 
 ///|
-/// Keep local names in scope when checking the types of later returns.
-fn check_local_decl(
+fn check_local_statement(
   symbols : SymbolTable,
   stmt : Spanned[Stmt],
 ) -> Unit raise BuildError {
@@ -459,8 +475,35 @@ fn check_local_decl(
         symbols.bind(name, Typed(t))
       }
     }
-    ClassicalDecl(ty, name, _) =>
-      symbols.bind(name, Typed(resolve_type(ty, symbols)))
+    ClassicalDecl(ty, name, init) => {
+      let target = resolve_type(ty, symbols)
+      guard !(ty.value is ArrayType(_, _)) &&
+        target
+        is (Bool | Bit(_) | Int(_) | UInt(_) | Float(_) | Angle(_) | Duration) else {
+        raise ty.span.build_error("expected a supported scalar type")
+      }
+      if init is Some(i) {
+        let expr = local_initializer(i)
+        guard expr_type(symbols, expr).can_assign_to(target) else {
+          raise i.span.build_error("incompatible initializer type")
+        }
+      }
+      symbols.bind(name, Local(target, Ref(None)))
+    }
+    Assignment(dest, op, value) => {
+      let (ty, _) = symbols.resolve_local(dest.value.name)
+      let target = if local_index(dest) is Some(i) {
+        @semantic.index_type(ty, expr_type(symbols, i), i.span.source_range())
+      } else {
+        ty
+      }
+      guard value.value is Expression(expr) else {
+        raise value.span.build_error(
+          "cannot store a measurement in a local variable",
+        )
+      }
+      check_assignment(op, target, expr_type(symbols, expr))
+    }
     _ => ()
   }
 }
@@ -570,5 +613,26 @@ fn check_return_type(
   }
   guard ty.can_assign_to(result) else {
     raise value.span.build_error("incompatible subroutine return type")
+  }
+}
+
+///|
+fn local_initializer(
+  init : Spanned[Initializer],
+) -> Spanned[Expr] raise BuildError {
+  guard init.value is Value({ value: Expression(expr), .. }) else {
+    raise init.span.build_error(
+      "expected a scalar expression for a local variable",
+    )
+  }
+  expr
+}
+
+///|
+fn local_index(dest : Spanned[LValue]) -> Spanned[Expr]? raise BuildError {
+  match dest.value.indices {
+    [] => None
+    [{ value: Items([Single(i)]), .. }] => Some(i)
+    _ => raise dest.span.build_error("expected a single bit index")
   }
 }

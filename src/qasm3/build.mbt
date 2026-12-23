@@ -619,7 +619,7 @@ fn Builder::argument(
   guard value.ty().can_assign_to(target) else {
     raise expr.span.build_error("incompatible subroutine argument type")
   }
-  Input(value.coerce(target, expr.span.source_range()))
+  Local(target, Ref(Some(value.coerce(target, expr.span.source_range()))))
 }
 
 ///|
@@ -700,12 +700,24 @@ fn Builder::run_statement(
   result : @semantic.Type,
 ) -> Flow raise BuildError {
   match stmt.value {
+    ClassicalDecl(ty, name, init) => {
+      let target = resolve_type(ty, b.symbols)
+      let value = init.map(i => {
+        b.eval(local_initializer(i)).coerce(target, i.span.source_range())
+      })
+      b.symbols.bind(name, Local(target, Ref(value)))
+      Next
+    }
+    Assignment(dest, op, value) => {
+      b.assign_local(dest, op, value)
+      Next
+    }
     Return(None) => Returned(Void)
     Return(Some(value)) => Returned(b.return_value(value, result))
     Break => Break
     Continue => Continue
     Scope(_) => b.run_block(stmt, result)
-    If(cond, yes, no) if contains_exit(stmt) => {
+    If(cond, yes, no) if needs_interpreter(stmt) => {
       guard b.predicate(cond, 0) is Known(taken) else {
         raise cond.span.build_error(
           "subroutine control flow depends on a runtime value",
@@ -719,10 +731,11 @@ fn Builder::run_statement(
         Next
       }
     }
-    For(ty, name, domain, body) if contains_exit(body) =>
+    For(ty, name, domain, body) if needs_interpreter(body) =>
       b.run_for(ty, name, domain, body, result)
-    While(cond, body) if contains_exit(body) => b.run_while(cond, body, result)
-    Switch(cond, arms) if contains_exit(stmt) =>
+    While(cond, body) if needs_interpreter(body) =>
+      b.run_while(cond, body, result)
+    Switch(cond, arms) if needs_interpreter(stmt) =>
       b.run_switch(cond, arms, result)
     _ => {
       b.statement(stmt)
@@ -732,27 +745,82 @@ fn Builder::run_statement(
 }
 
 ///|
+fn Builder::assign_local(
+  b : Builder,
+  dest : Spanned[LValue],
+  op : Spanned[AssignOp],
+  value : Spanned[Value],
+) -> Unit raise BuildError {
+  let name = dest.value.name
+  let (ty, cell) = b.symbols.resolve_local(name)
+  guard value.value is Expression(expr) else {
+    raise value.span.build_error(
+      "cannot store a measurement in a local variable",
+    )
+  }
+  let span = dest.span.source_range()
+  if local_index(dest) is Some(i) {
+    let base = eval_name(b.symbols, name.value, name.span, false)
+    let index = b.eval(i)
+    let bit = base.index(index, span, i.span.source_range())
+    let updated = assigned_value(Some(bit), op, b.eval(expr), Bit(None))
+    if bit.truth(span) != updated.truth(span) {
+      let (bits, width) = base.bit_pattern(span)
+      let n = index.integer(span)
+      let shift = if n < 0 { n + width } else { n }
+      cell.val = Some(base.with_bits(bits ^ (1N << shift), width, span))
+    }
+  } else {
+    cell.val = Some(assigned_value(cell.val, op, b.eval(expr), ty))
+  }
+}
+
+///|
+fn assigned_value(
+  current : EvalValue?,
+  op : Spanned[AssignOp],
+  rhs : EvalValue,
+  ty : @semantic.Type,
+) -> EvalValue raise BuildError {
+  let result = if assignment_binary(op.value) is Some(binary) {
+    guard current is Some(lhs) else {
+      raise op.span.build_error(
+        "compound assignment to an uninitialized variable",
+      )
+    }
+    eval_binary(lhs, { value: binary, span: op.span, }, rhs)
+  } else if op.value is BitNot {
+    eval_unary(rhs, { value: BitNot, span: op.span, })
+  } else {
+    rhs
+  }
+  result.coerce(ty, op.span.source_range())
+}
+
+///|
 fn Builder::run_while(
   b : Builder,
   cond : Spanned[Expr],
   body : Spanned[Stmt],
   result : @semantic.Type,
 ) -> Flow raise BuildError {
-  guard b.pure_predicate(cond, 0) is Known(taken) else {
-    raise cond.span.build_error(
-      "subroutine control flow depends on a runtime value",
-    )
-  }
-  if !taken {
-    return Next
-  }
-  b.symbols.enter(Loop)
-  defer b.symbols.leave()
-  match b.run_statement(body, result) {
-    Returned(_) as flow => flow
-    Break => Next
-    Next | Continue =>
-      raise cond.span.build_error("constant true while loop cannot exit")
+  for ;; {
+    guard b.pure_predicate(cond, 0) is Known(taken) else {
+      raise cond.span.build_error(
+        "subroutine control flow depends on a runtime value",
+      )
+    }
+    if !taken {
+      return Next
+    }
+    b.budget.reserve(1, cond.span.source_range())
+    b.symbols.enter(Loop)
+    defer b.symbols.leave()
+    match b.run_statement(body, result) {
+      Returned(_) as flow => return flow
+      Break => return Next
+      Next | Continue => continue
+    }
   }
 }
 

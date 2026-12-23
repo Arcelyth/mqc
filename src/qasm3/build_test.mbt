@@ -492,3 +492,73 @@ test "early void return skips the rest of the loop and subroutine" {
     #|stop(q);
   assert_eq(@qasm3.loads(source, max_instructions=3).length(), 0)
 }
+
+///|
+test "local assignments update while conditions and preserve caller values" {
+  let source =
+    #|def sum(int n) -> int {
+    #|  int total = 0;
+    #|  while (n > 0) { total += n; n -= 1; }
+    #|  return total;
+    #|}
+    #|def pick(int n) -> int {
+    #|  int result;
+    #|  result = sum(n);
+    #|  return result + n;
+    #|}
+    #|qubit[10] q;
+    #|reset q[pick(3)];
+    #|reset q[pick(1)];
+  let ops = @qasm3.loads(source).instructions().collect()
+  assert_eq(ops.map(op => op.targets()[0].id()), [9U, 2U])
+}
+
+///|
+test "loop iterations update the outer variable unless a block shadows it" {
+  let source =
+    #|def pick() -> int {
+    #|  int x = 0;
+    #|  for int i in [0:2] {
+    #|    if (i == 1) { int x = 10; x += i; }
+    #|    x += i;
+    #|  }
+    #|  return x;
+    #|}
+    #|qubit[4] q;
+    #|reset q[pick()];
+  let ops = @qasm3.loads(source).instructions().collect()
+  assert_eq(ops[0].targets()[0].id(), 3U)
+}
+
+///|
+test "indexed assignment preserves the other bits of a local integer" {
+  let source =
+    #|def pick() -> uint[3] {
+    #|  uint[3] x = 1;
+    #|  x[-1] = bit(true);
+    #|  return x;
+    #|}
+    #|qubit[6] q;
+    #|reset q[pick()];
+  let ops = @qasm3.loads(source).instructions().collect()
+  assert_eq(ops[0].targets()[0].id(), 5U)
+}
+
+///|
+test "local reads require initialization" {
+  for
+    source in [
+      "def f() -> int { int x; return x; } f();", "def f() { int x; x += 1; } f();",
+    ] {
+    assert_true(load_error(source).message.contains("uninitialized"))
+  }
+}
+
+///|
+test "local assignments in a while loop consume the expansion budget" {
+  let error = load_error(
+    "def f() { int x = 0; while (x < 10) x += 1; } f();",
+    max_instructions=5,
+  )
+  assert_eq(error.message, "circuit expansion limit exceeded")
+}

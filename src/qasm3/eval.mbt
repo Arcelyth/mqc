@@ -44,6 +44,15 @@ fn eval_name(
   }
   match symbols.resolve(name.to_owned()) {
     Some(Const(value)) | Some(Input(value)) => value
+    Some(Local(_, cell)) => {
+      guard !constant else {
+        raise span.build_error("variable '\{name}' is not a constant")
+      }
+      guard cell.val is Some(value) else {
+        raise span.build_error("read of uninitialized variable '\{name}'")
+      }
+      value
+    }
     Some(Formal(Angle(i))) =>
       Symbolic(Parameter(i, span.source_range()), Float(None))
     Some(Formal(Qubit(_))) =>

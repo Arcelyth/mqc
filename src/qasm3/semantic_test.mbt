@@ -117,3 +117,16 @@ test "an uncalled subroutine still checks both return types" {
   let source = "def f(bool b) -> int { if (b) return 1; else return 1.5; }"
   assert_eq(load_error(source).message, "incompatible subroutine return type")
 }
+
+///|
+test "local declarations and assignments are checked before a subroutine is called" {
+  for
+    (source, message) in [
+      ("def f() { bool x = 1; }", "initializer type"),
+      ("def f() { bool x; x = 1; }", "assignment types"),
+      ("def f() { const int x = 1; x += 1; }", "mutable local variable"),
+      ("def f() { for int i in [0:1] i = 0; }", "mutable local variable"),
+    ] {
+    assert_true(load_error(source).message.contains(message))
+  }
+}

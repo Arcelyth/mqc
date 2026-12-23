@@ -7,6 +7,7 @@ priv enum Symbol {
   Decl(Binding)
   Const(EvalValue)
   Input(EvalValue)
+  Local(@semantic.Type, Ref[EvalValue?])
   // Represents a variable whose type is known but whose value is unknown during semantic analysis
   Typed(@semantic.Type)
   Routine(Subroutine, Array[@semantic.Type], @semantic.Type, Int32)
@@ -139,4 +140,17 @@ fn Scope::in_loop(self : Scope) -> Bool {
       Global | Definition | Call(_) => return false
     }
   }
+}
+
+///|
+fn SymbolTable::resolve_local(
+  self : SymbolTable,
+  name : Spanned[StringView],
+) -> (@semantic.Type, Ref[EvalValue?]) raise BuildError {
+  guard self.resolve(name.value.to_owned()) is Some(Local(ty, cell)) else {
+    raise name.span.build_error(
+      "'\{name.value}' is not a mutable local variable",
+    )
+  }
+  (ty, cell)
 }
