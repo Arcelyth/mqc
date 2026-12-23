@@ -364,3 +364,66 @@ test "empty subroutine calls still consume the expansion budget" {
   let error = load_error(source, max_instructions=2)
   assert_eq(error.message, "circuit expansion limit exceeded")
 }
+
+///|
+test "returned measurements use the caller's classical destinations" {
+  let source =
+    #|include "stdgates.inc";
+    #|def read(qubit q) -> bit { return measure q; }
+    #|def flip_read(qubit q) -> bit { x q; return read(q); }
+    #|qubit q;
+    #|bit first = flip_read(q);
+    #|bit[2] out;
+    #|out[1] = flip_read(q);
+  let circuit = @qasm3.loads(source)
+  let result = @simulator.StateVectorSimulator::new(seed=3UL).run(circuit)
+  assert_eq(result.records_for("first"), [[[1]]])
+  assert_eq(result.records_for("out[1]"), [[[0]]])
+}
+
+///|
+test "return values must match the subroutine declaration" {
+  for
+    (source, message) in [
+      ("def f() -> int {}", "missing subroutine return value"),
+      ("def f() -> int { return; }", "expected a return value"),
+      ("def f() { return 1; }", "void subroutine"),
+      (
+        "def f() -> int { return 1.5; } f();", "incompatible subroutine return type",
+      ),
+      (
+        "def f(qubit q) -> bit[2] { return measure q; } f($0);", "incompatible subroutine return type",
+      ),
+    ] {
+    assert_true(load_error(source).message.contains(message))
+  }
+}
+
+///|
+test "calls in repeated or skipped conditions cannot emit unconditional gates" {
+  let source =
+    #|def check(qubit q) -> bool { reset q; return true; }
+    #|qubit q;
+    #|bit c = measure q;
+  for stmt in ["if (c && check(q)) reset q;", "while (check(q) && c) reset q;"] {
+    assert_true(
+      load_error(source + stmt).message.contains(
+        "cannot execute circuit instructions",
+      ),
+    )
+  }
+}
+
+///|
+test "register measurement returns preserve slice order" {
+  let source =
+    #|def read(qubit[2] pair) -> bit[2] { return measure pair; }
+    #|qubit[3] q;
+    #|bit[3] c;
+    #|c[0:1] = read(q[2:-1:1]);
+  let ops = @qasm3.loads(source).instructions().collect()
+  assert_eq(ops.map(op => (op.targets()[0].id(), op.clbits()[0].id())), [
+    (2U, 0U),
+    (1U, 1U),
+  ])
+}

@@ -90,3 +90,12 @@ test "compound assignment validates the operation before circuit generation" {
   let error = load_error("bit[3] b; b ^= \"01\";")
   assert_true(error.message.contains("matching types and widths"))
 }
+
+///|
+test "type widths reject subroutine calls before executing them" {
+  let source =
+    #|def width() -> int { reset $0; return 2; }
+    #|qubit[width()] q;
+  let error = load_error(source, max_instructions=0)
+  assert_eq(error.message, "subroutine call is not allowed here")
+}

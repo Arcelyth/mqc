@@ -95,6 +95,19 @@ fn EvalValue::fold(
 }
 
 ///|
+fn EvalValue::coerce(
+  self : EvalValue,
+  target : @semantic.Type,
+  span : Span,
+) -> EvalValue raise @builder.BuildError {
+  match (self, target) {
+    (Symbolic(_, _), Float(_) | Angle(_)) | (Real(_, _), Angle(_)) =>
+      Symbolic(self.numeric(span), target)
+    _ => self.convert(target, span)
+  }
+}
+
+///|
 fn EvalValue::convert(
   self : EvalValue,
   target : @semantic.Type,
@@ -308,6 +321,22 @@ fn EvalValue::unary(
 }
 
 ///|
+fn EvalValue::index(
+  self : EvalValue,
+  position : EvalValue,
+  base : Span,
+  span : Span,
+) -> EvalValue raise @builder.BuildError {
+  ignore(index_type(self.ty(), position.ty(), span))
+  let (bits, width) = self.bit_pattern(base)
+  let index = position.integer(span)
+  guard index >= -width && index < width else {
+    raise span.build_error("bit index out of bounds")
+  }
+  Bits((bits >> (if index < 0 { index + width } else { index })) & 1N, None)
+}
+
+///|
 fn EvalValue::binary(
   self : EvalValue,
   op : Spanned[BinaryOp],
@@ -315,6 +344,8 @@ fn EvalValue::binary(
 ) -> EvalValue raise @builder.BuildError {
   let ty = binary_type(op, self.ty(), other.ty())
   match op.value {
+    LogicalAnd => Boolean(self.truth(op.span) && other.truth(op.span))
+    LogicalOr => Boolean(self.truth(op.span) || other.truth(op.span))
     Equal | NotEqual | Less | LessEqual | Greater | GreaterEqual =>
       self.compare_values(other, op)
     BitAnd | BitOr | BitXor | ShiftLeft | ShiftRight =>

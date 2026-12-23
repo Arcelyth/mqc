@@ -15,24 +15,14 @@ fn arithmetic_op(
 }
 
 ///|
-fn eval_integer(
-  symbols : SymbolTable,
-  expr : Spanned[Expr],
-  constant~ : Bool = false,
-) -> Int32 raise @builder.BuildError {
-  eval_expr(symbols, expr, constant~).integer(expr.span)
-}
-
-///|
-fn eval_initializer(
+fn eval_constant(
   symbols : SymbolTable,
   init : Spanned[Initializer],
-  constant~ : Bool = false,
 ) -> EvalValue raise @builder.BuildError {
   guard init.value is Value({ value: Expression(expr), .. }) else {
     raise init.span.build_error("expected a constant initializer")
   }
-  let value = eval_expr(symbols, expr, constant~)
+  let value = eval_const_expr(symbols, expr)
   guard !(value is Symbolic(_, _)) else {
     raise expr.span.build_error("expected a constant value")
   }
@@ -121,21 +111,19 @@ fn eval_literal(
 }
 
 ///|
-fn eval_expr(
+fn eval_const_expr(
   symbols : SymbolTable,
   expr : Spanned[Expr],
-  constant~ : Bool = false,
   depth~ : Int32 = 0,
 ) -> EvalValue raise @builder.BuildError {
   guard depth < 256 else {
     raise expr.span.build_error("expression is too deeply nested")
   }
   fn eval(e : Spanned[Expr]) -> EvalValue raise @builder.BuildError {
-    eval_expr(symbols, e, constant~, depth=depth + 1)
+    eval_const_expr(symbols, e, depth=depth + 1)
   }
   match expr.value {
-    Literal(literal) => eval_literal(literal, expr.span)
-    Identifier(name) => eval_name(symbols, name, expr.span, constant)
+    Identifier(name) => eval_name(symbols, name, expr.span, true)
     Group(inner) => eval(inner)
     Cast(ty, arg) =>
       eval(arg).convert(resolve_type(ty, symbols), expr.span, explicit=true)
@@ -143,35 +131,40 @@ fn eval_expr(
       integer_literal(text, expr.span, negative=true)
     Unary(op, arg) => eval(arg).unary(op)
     Binary(op, left, right) => {
-      let a = eval(left)
-      match op.value {
-        LogicalAnd | LogicalOr => {
-          let value = a.truth(left.span)
-          if value != (op.value is LogicalAnd) {
-            ignore(binary_type(op, a.ty(), expr_type(symbols, right)))
-            return Boolean(value)
-          }
-          let b = eval(right)
-          ignore(binary_type(op, a.ty(), b.ty()))
-          Boolean(b.truth(right.span))
-        }
-        _ => a.binary(op, eval(right))
+      let lhs = eval(left)
+      if short_circuit(symbols, lhs, op, right) is Some(result) {
+        return result
       }
+      lhs.binary(op, eval(right))
     }
-    Call(name, args) => eval_call(name.value, args.value.map(eval), expr.span)
-    Index(base, { value: Items([Single(i)]), .. }) => {
-      let value = eval(base)
-      let position = eval(i)
-      ignore(index_type(value.ty(), position.ty(), i.span))
-      let (bits, w) = value.bit_pattern(base.span)
-      let index = position.integer(i.span)
-      guard index >= -w && index < w else {
-        raise i.span.build_error("bit index out of bounds")
+    Call(name, args) => {
+      if symbols.resolve(name.value.to_owned()) is Some(Routine(_, _, _, _)) {
+        raise name.span.build_error("subroutine call is not allowed here")
       }
-      Bits((bits >> (if index < 0 { index + w } else { index })) & 1N, None)
+      eval_call(name.value, args.value.map(eval), expr.span)
     }
+    Index(base, { value: Items([Single(i)]), .. }) =>
+      eval(base).index(eval(i), base.span, i.span)
+    Literal(literal) => eval_literal(literal, expr.span)
     _ => raise expr.span.build_error("unsupported constant expression")
   }
+}
+
+///|
+/// Check if short-circuit eval is valid.
+fn short_circuit(
+  symbols : SymbolTable,
+  lhs : EvalValue,
+  op : Spanned[BinaryOp],
+  right : Spanned[Expr],
+) -> EvalValue? raise @builder.BuildError {
+  guard op.value is (LogicalAnd | LogicalOr) else { return None }
+  let value = lhs.truth(op.span)
+  if value == (op.value is LogicalAnd) {
+    return None
+  }
+  ignore(binary_type(op, lhs.ty(), expr_type(symbols, right)))
+  Some(Boolean(value))
 }
 
 ///|

@@ -45,3 +45,14 @@ test "folding a constant in a condition keeps measurement checks at runtime" {
   let ops = @qasm3.loads(source).instructions().collect()
   assert_true(ops is [_, op] && op.operation() is ControlFlow(IfElse(_)))
 }
+
+///|
+test "subroutine results compose in expressions without executing skipped calls" {
+  let source =
+    #|def next(int i) -> int { return i + 1; }
+    #|def skipped(qubit q) -> bool { reset q; return false; }
+    #|qubit[3] q;
+    #|if (true || skipped(q[0])) reset q[next(0) + next(0)];
+  let ops = @qasm3.loads(source).instructions().collect()
+  assert_eq(ops.map(op => op.targets()[0].id()), [2U])
+}

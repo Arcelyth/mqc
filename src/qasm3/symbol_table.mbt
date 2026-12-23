@@ -7,7 +7,7 @@ priv enum Symbol {
   Decl(Binding)
   Const(EvalValue)
   Input(EvalValue)
-  Routine(Subroutine, Array[@semantic.Type], Int32)
+  Routine(Subroutine, Array[@semantic.Type], @semantic.Type, Int32)
   Formal(@builder.GateFormal)
   Index(() -> Int32, @semantic.Type)
 }
@@ -99,7 +99,7 @@ fn SymbolTable::resolve(self : SymbolTable, name : String) -> Symbol? {
       }
       let symbol = self.entries[id]
       return match symbol {
-        Const(_) | Decl(Gate(_)) | Routine(_, _, _) => Some(symbol)
+        Const(_) | Decl(Gate(_)) | Routine(_, _, _, _) => Some(symbol)
         _ => None
       }
     }

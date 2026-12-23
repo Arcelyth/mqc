@@ -4,7 +4,7 @@ fn resolve_type(
   symbols : SymbolTable,
 ) -> @semantic.Type raise @builder.BuildError {
   fn size(expr : Spanned[Expr]) -> Int32 raise @builder.BuildError {
-    let n = eval_integer(symbols, expr, constant=true)
+    let n = eval_const_expr(symbols, expr).integer(expr.span)
     guard n > 0 else {
       raise expr.span.build_error("type width or dimension must be positive")
     }
@@ -110,7 +110,26 @@ fn expr_type(
     }
     Index(base, { value: Items([Single(i)]), .. }) =>
       index_type(infer(base), infer(i), i.span)
-    Call(name, args) => call_type(name.value, args.value.map(infer), expr.span)
+    Call(name, args) => {
+      let types = args.value.map(infer)
+      guard symbols.resolve(name.value.to_owned())
+        is Some(Routine(_, params, result, _)) else {
+        return call_type(name.value, types, expr.span)
+      }
+      guard types.length() == params.length() else {
+        raise name.span.build_error(
+          "expected \{params.length()} arguments for '\{name.value}'",
+        )
+      }
+      for i, ty in types {
+        guard ty == params[i] || ty.can_assign_to(params[i]) else {
+          raise args.value[i].span.build_error(
+            "incompatible subroutine argument type",
+          )
+        }
+      }
+      result
+    }
     _ => raise expr.span.build_error("unsupported expression type")
   }
 }

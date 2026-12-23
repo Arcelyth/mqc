@@ -161,10 +161,10 @@ fn Builder::global_statement(
     ClassicalDecl(ty, name, init) if !(ty.value is Duration) => {
       let target = b.register(ty, name)
       if init is Some(i) {
-        guard i.value is Value({ value: Measure(source), .. }) else {
+        guard i.value is Value(value) else {
           raise i.span.build_error("expected a measurement initializer")
         }
-        b.measure(source, Some(target))
+        b.assign_measurement(value, target)
       }
     }
     Input(ty, name) => {
@@ -193,33 +193,37 @@ fn Builder::statement(
 ) -> Unit raise BuildError {
   match stmt.value {
     ClassicalDecl(ty, name, init) if ty.value is Duration => {
-      guard init is Some(value) &&
-        eval_initializer(b.symbols, value) is Duration(t) else {
+      guard init is Some({ value: Value({ value: Expression(expr), .. }), .. }) &&
+        b.eval(expr) is Duration(t) else {
         raise ty.span.build_error("expected a duration initializer")
       }
       b.symbols.bind(name, Decl(Duration(t)))
     }
     Constant(ty, name, init) => {
       let target = resolve_type(ty, b.symbols)
-      let value = eval_initializer(b.symbols, init, constant=true)
+      let value = eval_constant(b.symbols, init)
       b.symbols.bind(name, Const(value.convert(target, init.span)))
     }
     Alias(name, parts) =>
       b.symbols.bind(name, Decl(Alias(b.resolve_alias(name, parts))))
     Assignment(target, op, value) => {
       let dest = b.select(target.value, Classical)
-      if value.value is Expression(expr) {
-        check_assignment(op, bit_type(dest), expr_type(b.symbols, expr))
-      }
-      guard op.value is Assign && value.value is Measure(source) else {
+      guard op.value is Assign else {
+        if value.value is Expression(expr) {
+          check_assignment(op, bit_type(dest), expr_type(b.symbols, expr))
+        }
         raise stmt.span.build_error(
           "only measurement assignments are supported",
         )
       }
-      b.measure(source, Some(dest))
+      b.assign_measurement(value, dest)
     }
     Measure(source, target) =>
-      b.measure(source, target.map(t => b.select(t.value, Classical)))
+      b.measure(
+        b.operand(source),
+        source.span,
+        target.map(t => b.select(t.value, Classical)),
+      )
     Reset(source) => b.reset(source)
     Barrier(operands) => {
       let wires = b.directive_wires(operands, b.qubit_count())
@@ -240,7 +244,9 @@ fn Builder::statement(
     }
     GateCall(call) => b.apply(call)
     Expression({ value: Call(name, args), .. }) =>
-      b.call_subroutine(name, args.value)
+      if b.call_subroutine(name, args.value) is Measurement(qs, span) {
+        b.measure(qs, span, None)
+      }
     Scope(_) => b.block(stmt)
     Box(width, body) => {
       let duration = width.map(expr => b.duration(expr))
@@ -269,11 +275,66 @@ fn Builder::statement(
 }
 
 ///|
+fn Builder::eval(
+  b : Builder,
+  expr : Spanned[Expr],
+  depth~ : Int32 = 0,
+) -> EvalValue raise BuildError {
+  guard depth < 256 else {
+    raise expr.span.build_error("expression is too deeply nested")
+  }
+  fn eval(e : Spanned[Expr]) -> EvalValue raise BuildError {
+    b.eval(e, depth=depth + 1)
+  }
+  match expr.value {
+    Identifier(name) => eval_name(b.symbols, name, expr.span, false)
+    Group(inner) => eval(inner)
+    Cast(ty, arg) =>
+      eval(arg).convert(resolve_type(ty, b.symbols), expr.span, explicit=true)
+    Unary({ value: Neg, .. }, { value: Literal(Integer(text)), .. }) =>
+      integer_literal(text, expr.span, negative=true)
+    Unary(op, arg) => eval(arg).unary(op)
+    Binary(op, left, right) => {
+      let lhs = eval(left)
+      if short_circuit(b.symbols, lhs, op, right) is Some(result) {
+        return result
+      }
+      lhs.binary(op, eval(right))
+    }
+    Call(name, args) => {
+      guard b.symbols.resolve(name.value.to_owned())
+        is Some(Routine(_, _, _, _)) else {
+        return eval_call(name.value, args.value.map(eval), expr.span)
+      }
+      guard !(b.symbols.scope.kind is Definition) else {
+        raise name.span.build_error("subroutine call is not allowed here")
+      }
+      guard b.call_subroutine(name, args.value) is Scalar(value) else {
+        raise name.span.build_error("expected a classical value")
+      }
+      value
+    }
+    Index(base, { value: Items([Single(i)]), .. }) =>
+      eval(base).index(eval(i), base.span, i.span)
+    Literal(literal) => eval_literal(literal, expr.span)
+    _ => raise expr.span.build_error("unsupported constant expression")
+  }
+}
+
+///|
+fn Builder::eval_integer(
+  b : Builder,
+  expr : Spanned[Expr],
+) -> Int32 raise BuildError {
+  b.eval(expr).integer(expr.span)
+}
+
+///|
 fn Builder::duration(
   b : Builder,
   expr : Spanned[Expr],
 ) -> @circuit.Duration raise BuildError {
-  guard eval_expr(b.symbols, expr) is Duration(value) else {
+  guard b.eval(expr) is Duration(value) else {
     raise expr.span.build_error("expected a duration")
   }
   value.duration(expr.span.source_range())
@@ -329,15 +390,15 @@ fn bit_type(wires : Selection) -> @semantic.Type {
 ///|
 fn Builder::measure(
   b : Builder,
-  source : Spanned[Operand],
+  qs : Selection,
+  span : Span,
   target : Selection?,
 ) -> Unit raise BuildError {
-  let qs = b.operand(source)
   let width = qs.width()
   if target is Some(t) && !bit_type(qs).can_assign_to(bit_type(t)) {
-    raise source.span.build_error("measurement widths must match")
+    raise span.build_error("measurement widths must match")
   }
-  b.budget.reserve(width, source.span.source_range())
+  b.budget.reserve(width, span.source_range())
   for lane in 0..<width {
     let qubits = [@builder.qubit_id(qs.wire(lane))]
     let op = try {
@@ -351,7 +412,7 @@ fn Builder::measure(
         None => @circuit.measure(qubits, key="$measure[\{qs.wire(lane)}]")
       }
     } catch {
-      e => raise source.span.build_error(@debug.to_string(e))
+      e => raise span.build_error(@debug.to_string(e))
     }
     b.ops.push(op)
   }
@@ -398,7 +459,7 @@ fn Builder::modifiers(
     match m.value {
       Inverse => inverse = !inverse
       Control(n) | NegativeControl(n) => {
-        let width = n.map(e => eval_integer(b.symbols, e)).unwrap_or(1)
+        let width = n.map(e => b.eval_integer(e)).unwrap_or(1)
         guard width > 0 && width <= call.operands.length() - controls.length() else {
           raise m.span.build_error("invalid number of control operands")
         }
@@ -408,7 +469,7 @@ fn Builder::modifiers(
         }
       }
       Power(expr) => {
-        let n = eval_integer(b.symbols, expr)
+        let n = b.eval_integer(expr)
         let count = n.to_int64().abs() * repetitions.to_int64()
         guard count <= 2147483647L else {
           raise m.span.build_error("gate power is too large")
@@ -451,7 +512,7 @@ fn Builder::resolve_call(
   {
     name,
     gate,
-    arguments: args.map(e => eval_expr(b.symbols, e).numeric(e.span)),
+    arguments: args.map(e => b.eval(e).numeric(e.span)),
     modifiers,
     span: call.name.span.source_range(),
   }
@@ -522,9 +583,7 @@ fn Builder::define_subroutine(
   b : Builder,
   def : Subroutine,
 ) -> Unit raise BuildError {
-  if def.result is Some(result) {
-    raise result.span.build_error("subroutine return values are unsupported")
-  }
+  let result = def.result.map(ty => resolve_type(ty, b.symbols)).unwrap_or(Void)
   let names = Map([])
   let types = def.parameters.map(p => {
     let name = p.value.name
@@ -536,11 +595,20 @@ fn Builder::define_subroutine(
     resolve_type(p.value.ty, b.symbols)
   })
   for stmt in def.body.value {
-    if stmt.value is Return(Some(_)) {
-      raise stmt.span.build_error("a void subroutine cannot return a value")
+    match stmt.value {
+      Return(Some(_)) if result is Void =>
+        raise stmt.span.build_error("a void subroutine cannot return a value")
+      Return(None) if !(result is Void) =>
+        raise stmt.span.build_error("expected a return value")
+      Return(_) => break
+      _ => continue
+    }
+  } nobreak {
+    if !(result is Void) {
+      raise def.name.span.build_error("missing subroutine return value")
     }
   }
-  b.symbols.bind(def.name, Routine(def, types, b.symbols.next_id))
+  b.symbols.bind(def.name, Routine(def, types, result, b.symbols.next_id))
 }
 
 ///|
@@ -558,15 +626,11 @@ fn Builder::argument(
     }
     return Decl(Alias(wires))
   }
-  let value = eval_expr(b.symbols, expr)
+  let value = b.eval(expr)
   guard value.ty().can_assign_to(target) else {
     raise expr.span.build_error("incompatible subroutine argument type")
   }
-  match (value, target) {
-    (Symbolic(_, _), Float(_) | Angle(_)) | (Real(_, _), Angle(_)) =>
-      Input(Symbolic(value.numeric(expr.span), target))
-    _ => Input(value.convert(target, expr.span))
-  }
+  Input(value.coerce(target, expr.span))
 }
 
 ///|
@@ -574,9 +638,9 @@ fn Builder::call_subroutine(
   b : Builder,
   name : Spanned[StringView],
   args : Array[Spanned[Expr]],
-) -> Unit raise BuildError {
+) -> CallResult raise BuildError {
   let key = name.value.to_owned()
-  guard b.symbols.resolve(key) is Some(Routine(def, types, limit)) else {
+  guard b.symbols.resolve(key) is Some(Routine(def, types, result, limit)) else {
     raise name.span.build_error("unknown subroutine '\{key}'")
   }
   guard args.length() == types.length() else {
@@ -596,11 +660,69 @@ fn Builder::call_subroutine(
     b.symbols.bind(p.value.name, values[i])
   }
   for stmt in def.body.value {
-    if stmt.value is Return(None) {
-      break
+    match stmt.value {
+      Return(None) => return Void
+      Return(Some(value)) => return b.return_value(value, result)
+      _ => b.statement(stmt)
     }
-    b.statement(stmt)
   }
+  Void
+}
+
+///|
+priv enum CallResult {
+  Void
+  Scalar(EvalValue)
+  // A measurement needs the caller's destination before it can be emitted.
+  Measurement(Selection, Span)
+}
+
+///|
+fn Builder::eval_value(
+  b : Builder,
+  value : Spanned[Value],
+) -> CallResult raise BuildError {
+  match value.value {
+    Measure(source) => Measurement(b.operand(source), source.span)
+    Expression(expr) => {
+      let mut inner = expr
+      while inner.value is Group(child) {
+        inner = child
+      }
+      if inner.value is Call(name, args) &&
+        b.symbols.resolve(name.value.to_owned()) is Some(Routine(_, _, _, _)) {
+        return b.call_subroutine(name, args.value)
+      }
+      Scalar(b.eval(expr))
+    }
+  }
+}
+
+///|
+fn Builder::return_value(
+  b : Builder,
+  value : Spanned[Value],
+  result : @semantic.Type,
+) -> CallResult raise BuildError {
+  match b.eval_value(value) {
+    Measurement(qs, span) if bit_type(qs).can_assign_to(result) =>
+      Measurement(qs, span)
+    Scalar(v) if v.ty().can_assign_to(result) =>
+      Scalar(v.coerce(result, value.span))
+    _ => raise value.span.build_error("incompatible subroutine return type")
+  }
+}
+
+///|
+fn Builder::assign_measurement(
+  b : Builder,
+  value : Spanned[Value],
+  target : Selection,
+) -> Unit raise BuildError {
+  guard b.eval_value(value) is Measurement(qs, span) else {
+    raise value.span.build_error("expected a measurement result")
+  }
+  b.measure(qs, span, Some(target))
 }
 
 ///|
@@ -719,6 +841,22 @@ fn Builder::is_wire(b : Builder, expr : Spanned[Expr]) -> Bool {
 }
 
 ///|
+fn Builder::pure_predicate(
+  b : Builder,
+  expr : Spanned[Expr],
+  depth : Int32,
+) -> Predicate raise BuildError {
+  let sub = { ..b, ops: [], phases: [], }
+  let result = sub.predicate(expr, depth)
+  guard sub.ops.is_empty() && sub.phases.is_empty() else {
+    raise expr.span.build_error(
+      "this condition cannot execute circuit instructions",
+    )
+  }
+  result
+}
+
+///|
 fn Builder::predicate(
   b : Builder,
   expr : Spanned[Expr],
@@ -742,7 +880,11 @@ fn Builder::predicate(
         ignore(binary_type(op, Bool, expr_type(b.symbols, r)))
         return left
       }
-      let right = b.predicate(r, depth + 1)
+      let right = if left is Dynamic(_) {
+        b.pure_predicate(r, depth + 1)
+      } else {
+        b.predicate(r, depth + 1)
+      }
       match (left, right) {
         (Known(_), _) => right
         (_, Known(value)) => if value == is_and { left } else { right }
@@ -756,7 +898,7 @@ fn Builder::predicate(
     }
     Binary(op, l, r) if op.value is (Equal | NotEqual) && b.is_wire(l) => {
       let bits = b.select(wire_ref(l), Classical)
-      let rhs = eval_expr(b.symbols, r)
+      let rhs = b.eval(r)
       ignore(binary_type(op, bit_type(bits), rhs.ty()))
       let value = match rhs {
         Boolean(v) => if v { 1 } else { 0 }
@@ -780,7 +922,7 @@ fn Builder::predicate(
         expected: None,
       })
     _ => {
-      let value = eval_expr(b.symbols, expr)
+      let value = b.eval(expr)
       guard value.ty() is (Bool | Bit(_)) else {
         raise expr.span.build_error("expected a Boolean or bit condition")
       }
@@ -872,7 +1014,7 @@ fn Builder::switch_target(
       })
       Bits(inputs, signed~)
     }
-    _ => Constant(eval_integer(b.symbols, expr))
+    _ => Constant(b.eval_integer(expr))
   }
 }
 
@@ -892,7 +1034,9 @@ fn Builder::switch(
     }
     match arm.value {
       Case(values, body) => {
-        let labels = values.map(v => eval_integer(b.symbols, v, constant=true))
+        let labels = values.map(v => {
+          eval_const_expr(b.symbols, v).integer(v.span)
+        })
         cases.push((labels, b.scope_body(body)))
       }
       Default(body) => default = Some(b.scope_body(body))
@@ -911,7 +1055,7 @@ fn Builder::while_loop(
   body : Spanned[Stmt],
 ) -> Unit raise BuildError {
   b.budget.reserve(1, cond.span.source_range())
-  let condition = match b.predicate(cond, 0) {
+  let condition = match b.pure_predicate(cond, 0) {
     Known(false) => return
     Known(true) =>
       raise cond.span.build_error("constant true while loops are unsupported")
@@ -933,7 +1077,7 @@ fn Builder::loop_values(
 ) -> (Int32, (Int32) -> Int32) raise BuildError {
   match domain.value {
     Set(items) => {
-      let values = items.map(e => eval_integer(b.symbols, e))
+      let values = items.map(e => b.eval_integer(e))
       guard values.iter().all(n => ty.fits_integer(n)) else {
         raise domain.span.build_error(
           "value does not fit the loop variable type",
@@ -945,10 +1089,10 @@ fn Builder::loop_values(
       guard bounds.value.start is Some(a) && bounds.value.stop is Some(z) else {
         raise bounds.span.build_error("expected both loop bounds")
       }
-      let start = eval_integer(b.symbols, a).to_int64()
-      let stop = eval_integer(b.symbols, z).to_int64()
+      let start = b.eval_integer(a).to_int64()
+      let stop = b.eval_integer(z).to_int64()
       let step = bounds.value.step
-        .map(e => eval_integer(b.symbols, e))
+        .map(e => b.eval_integer(e))
         .unwrap_or(1)
         .to_int64()
       guard step != 0 else { raise bounds.span.build_error("zero loop step") }
@@ -1231,7 +1375,7 @@ fn Builder::slice(
   }
   let n = source.width()
   fn index(e : Spanned[Expr]) -> Int32 raise BuildError {
-    let i = eval_integer(b.symbols, e)
+    let i = b.eval_integer(e)
     guard i >= -n && i < n else {
       raise e.span.build_error("wire index out of bounds")
     }
@@ -1263,7 +1407,7 @@ fn Builder::slice(
       )
     }
     Items([Range({ value: bounds, .. })]) => {
-      let step = bounds.step.map(e => eval_integer(b.symbols, e)).unwrap_or(1)
+      let step = bounds.step.map(e => b.eval_integer(e)).unwrap_or(1)
       guard step != 0 else { raise idx.span.build_error("zero slice step") }
       let start = bounds.start
         .map(index)
