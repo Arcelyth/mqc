@@ -1,4 +1,7 @@
 ///|
+using @semantic {type EvalValue}
+
+///|
 #inline
 fn arithmetic_op(
   op : Spanned[BinaryOp],
@@ -111,6 +114,14 @@ fn eval_literal(
 }
 
 ///|
+fn eval_const_integer(
+  symbols : SymbolTable,
+  expr : Spanned[Expr],
+) -> Int32 raise @builder.BuildError {
+  eval_const_expr(symbols, expr).integer(expr.span.source_range())
+}
+
+///|
 fn eval_const_expr(
   symbols : SymbolTable,
   expr : Spanned[Expr],
@@ -126,25 +137,33 @@ fn eval_const_expr(
     Identifier(name) => eval_name(symbols, name, expr.span, true)
     Group(inner) => eval(inner)
     Cast(ty, arg) =>
-      eval(arg).convert(resolve_type(ty, symbols), expr.span, explicit=true)
+      eval(arg).convert(
+        resolve_type(ty, symbols),
+        expr.span.source_range(),
+        explicit=true,
+      )
     Unary({ value: Neg, .. }, { value: Literal(Integer(text)), .. }) =>
       integer_literal(text, expr.span, negative=true)
-    Unary(op, arg) => eval(arg).unary(op)
+    Unary(op, arg) => eval_unary(eval(arg), op)
     Binary(op, left, right) => {
       let lhs = eval(left)
       if short_circuit(symbols, lhs, op, right) is Some(result) {
         return result
       }
-      lhs.binary(op, eval(right))
+      eval_binary(lhs, op, eval(right))
     }
     Call(name, args) => {
       if symbols.resolve(name.value.to_owned()) is Some(Routine(_, _, _, _)) {
         raise name.span.build_error("subroutine call is not allowed here")
       }
-      eval_call(name.value, args.value.map(eval), expr.span)
+      @semantic.eval_builtin(
+        name.value,
+        args.value.map(eval),
+        expr.span.source_range(),
+      )
     }
     Index(base, { value: Items([Single(i)]), .. }) =>
-      eval(base).index(eval(i), base.span, i.span)
+      eval(base).index(eval(i), base.span.source_range(), i.span.source_range())
     Literal(literal) => eval_literal(literal, expr.span)
     _ => raise expr.span.build_error("unsupported constant expression")
   }
@@ -159,7 +178,7 @@ fn short_circuit(
   right : Spanned[Expr],
 ) -> EvalValue? raise @builder.BuildError {
   guard op.value is (LogicalAnd | LogicalOr) else { return None }
-  let value = lhs.truth(op.span)
+  let value = lhs.truth(op.span.source_range())
   if value == (op.value is LogicalAnd) {
     return None
   }
@@ -168,60 +187,85 @@ fn short_circuit(
 }
 
 ///|
-fn eval_call(
-  name : StringView,
-  args : Array[EvalValue],
-  span : Span,
+fn eval_unary(
+  value : EvalValue,
+  op : Spanned[UnaryOp],
 ) -> EvalValue raise @builder.BuildError {
-  let result = call_type(name, args.map(a => a.ty()), span)
-  match (name, args) {
-    ("rotl" | "rotr", [arg, distance]) => {
-      let (bits, width) = arg.bit_pattern(span)
-      let n = distance.integer(span) % width
-      let shift = if name == "rotl" { n } else { -n }
-      let left = if shift < 0 { shift + width } else { shift }
-      let result = ((bits << left) & ((1N << width) - 1N)) |
-        (bits >> (width - left))
-      arg.with_bits(result, width, span)
+  let span = op.span.source_range()
+  ignore(unary_type(op, value.ty()))
+  match op.value {
+    LogicalNot => Boolean(!value.truth(span))
+    BitNot => {
+      let (bits, w) = value.bit_pattern(span)
+      value.with_bits(bits ^ ((1N << w) - 1N), w, span)
     }
-    ("pow", [a, Integer(b, _)]) if b < 0 =>
-      a.binary({ value: Pow, span, }, Real(b.to_double(), None))
-    ("pow", [a, b]) => a.binary({ value: Pow, span, }, b)
-    ("mod", [a, b]) => {
-      if a is Integer(_, _) && b is Integer(_, _) {
-        return a.binary({ value: Mod, span, }, b)
-      }
-      let x = a.real(span)
-      let y = b.real(span)
-      guard y != 0.0 else { raise span.build_error("division by zero") }
-      let n = x - @math.trunc(x / y) * y
-      guard n.is_finite() else {
-        raise span.build_error("numeric expression must be finite")
-      }
-      Real(n, None)
-    }
-    ("popcount", [Bits(bits, _)]) => {
-      let mut count = 0
-      for byte in bits.to_octets() {
-        count += byte.popcnt()
-      }
-      Integer(count, UInt(None))
-    }
-    (_, [arg]) => {
-      guard @builder.math_function(name) is Some(f) else {
-        raise span.build_error("unknown math function '\{name}'")
-      }
-      let expr = @builder.NumericExpr::Function(
-        span.source_range(),
-        f,
-        arg.numeric(span),
-      )
-      if arg is Symbolic(_, _) {
-        Symbolic(expr, result)
+    Neg => value.negative(span)
+  }
+}
+
+///|
+/// Keep the left operand's width. Bits shifted past either end are discarded.
+fn eval_bitwise(
+  lhs : EvalValue,
+  op : BinaryOp,
+  rhs : EvalValue,
+  span : @builder.SourceRange,
+) -> EvalValue raise @builder.BuildError {
+  let (a, w) = lhs.bit_pattern(span)
+  let value = match op {
+    ShiftLeft | ShiftRight => {
+      let count = rhs.integer(span)
+      guard count >= 0 else { raise Invalid(span, "negative shift count") }
+      if count >= w {
+        0N
+      } else if op is ShiftRight {
+        a >> count
       } else {
-        EvalValue::fold(expr, result, span)
+        (a << count) & ((1N << w) - 1N)
       }
     }
-    _ => raise span.build_error("invalid arguments for '\{name}'")
+    _ => {
+      let (b, _) = rhs.bit_pattern(span)
+      match op {
+        BitAnd => a & b
+        BitOr => a | b
+        BitXor => a ^ b
+        _ => raise Invalid(span, "expected a bitwise operator")
+      }
+    }
+  }
+  lhs.with_bits(value, w, span)
+}
+
+///|
+fn eval_binary(
+  lhs : EvalValue,
+  op : Spanned[BinaryOp],
+  rhs : EvalValue,
+) -> EvalValue raise @builder.BuildError {
+  let span = op.span.source_range()
+  if op.value is (Add | Sub | Mul | Div | Mod | Pow) {
+    return lhs.arithmetic(arithmetic_op(op), rhs, span)
+  }
+  ignore(binary_type(op, lhs.ty(), rhs.ty()))
+  match op.value {
+    LogicalAnd => Boolean(lhs.truth(span) && rhs.truth(span))
+    LogicalOr => Boolean(lhs.truth(span) || rhs.truth(span))
+    BitAnd | BitOr | BitXor | ShiftLeft | ShiftRight =>
+      eval_bitwise(lhs, op.value, rhs, span)
+    _ => {
+      let order = lhs.compare_values(rhs, span)
+      Boolean(
+        match op.value {
+          Equal => order == 0
+          NotEqual => order != 0
+          Less => order < 0
+          LessEqual => order <= 0
+          Greater => order > 0
+          GreaterEqual => order >= 0
+          _ => raise op.span.build_error("expected a comparison")
+        },
+      )
+    }
   }
 }

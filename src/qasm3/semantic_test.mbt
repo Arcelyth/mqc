@@ -99,3 +99,21 @@ test "type widths reject subroutine calls before executing them" {
   let error = load_error(source, max_instructions=0)
   assert_eq(error.message, "subroutine call is not allowed here")
 }
+
+///|
+test "a value must be returned on every path" {
+  for
+    body in [
+      "if (x > 0) return x;", "switch (x) { case 0 { return 0; } }", "while (x > 0) { return x; }",
+      "for int i in [1:0] { return i; }", "for int i in [0:2] { if (x == i) break; return i; }",
+    ] {
+    let error = load_error("def f(int x) -> int {" + body + "}")
+    assert_eq(error.message, "missing subroutine return value")
+  }
+}
+
+///|
+test "an uncalled subroutine still checks both return types" {
+  let source = "def f(bool b) -> int { if (b) return 1; else return 1.5; }"
+  assert_eq(load_error(source).message, "incompatible subroutine return type")
+}

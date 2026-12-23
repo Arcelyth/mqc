@@ -1,11 +1,48 @@
 // Generated file, DON'T EDIT IT
 package "Arcelyth/mqc/qasm3/internal/semantic"
 
+import {
+  "Arcelyth/mqc/qasm3/internal/builder",
+  "moonbitlang/core/bigint",
+}
+
 // Values
+pub fn arithmetic_type(@builder.ArithmeticOp, Type, Type) -> Type?
+
+pub fn call_type(StringView, Array[Type], @builder.SourceRange) -> Type raise @builder.BuildError
+
+pub fn comparable(Type, Type, equality~ : Bool) -> Bool
+
+pub fn concat_type(Type, Type, @builder.SourceRange) -> Type raise @builder.BuildError
+
+pub fn eval_builtin(StringView, Array[EvalValue], @builder.SourceRange) -> EvalValue raise @builder.BuildError
+
+pub fn index_type(Type, Type, @builder.SourceRange) -> Type raise @builder.BuildError
 
 // Errors
 
 // Types and methods
+pub(all) enum EvalValue {
+  Integer(Int32, Type)
+  Real(Double, Int32?)
+  Boolean(Bool)
+  Bits(@bigint.BigInt, Int32?)
+  Duration(@builder.TimeValue)
+  Symbolic(@builder.NumericExpr, Type)
+}
+pub fn EvalValue::arithmetic(Self, @builder.ArithmeticOp, Self, @builder.SourceRange) -> Self raise @builder.BuildError
+pub fn EvalValue::bit_pattern(Self, @builder.SourceRange) -> (@bigint.BigInt, Int32) raise @builder.BuildError
+pub fn EvalValue::coerce(Self, Type, @builder.SourceRange) -> Self raise @builder.BuildError
+pub fn EvalValue::compare_values(Self, Self, @builder.SourceRange) -> Int32 raise @builder.BuildError
+pub fn EvalValue::convert(Self, Type, @builder.SourceRange, explicit? : Bool) -> Self raise @builder.BuildError
+pub fn EvalValue::index(Self, Self, @builder.SourceRange, @builder.SourceRange) -> Self raise @builder.BuildError
+pub fn EvalValue::integer(Self, @builder.SourceRange) -> Int32 raise @builder.BuildError
+pub fn EvalValue::negative(Self, @builder.SourceRange) -> Self raise @builder.BuildError
+pub fn EvalValue::numeric(Self, @builder.SourceRange) -> @builder.NumericExpr raise @builder.BuildError
+pub fn EvalValue::truth(Self, @builder.SourceRange) -> Bool raise @builder.BuildError
+pub fn EvalValue::ty(Self) -> Type
+pub fn EvalValue::with_bits(Self, @bigint.BigInt, Int32, @builder.SourceRange) -> Self raise @builder.BuildError
+
 #derive(Eq)
 pub(all) enum Shape {
   Sizes(ReadOnlyArray[Int32])

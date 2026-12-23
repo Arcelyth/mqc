@@ -4,7 +4,7 @@ fn resolve_type(
   symbols : SymbolTable,
 ) -> @semantic.Type raise @builder.BuildError {
   fn size(expr : Spanned[Expr]) -> Int32 raise @builder.BuildError {
-    let n = eval_const_expr(symbols, expr).integer(expr.span)
+    let n = eval_const_integer(symbols, expr)
     guard n > 0 else {
       raise expr.span.build_error("type width or dimension must be positive")
     }
@@ -95,7 +95,7 @@ fn expr_type(
         Some(Decl(Wires(r))) =>
           wire_type(r.kind, if r.scalar { None } else { Some(r.size) })
         Some(Decl(Alias(a))) | Some(Formal(Qubit(a))) => selection_type(a)
-        Some(Index(_, ty)) => ty
+        Some(Index(_, ty)) | Some(Typed(ty)) => ty
         _ => eval_name(symbols, name, expr.span, false).ty()
       }
     Group(e) => infer(e)
@@ -109,12 +109,12 @@ fn expr_type(
       target
     }
     Index(base, { value: Items([Single(i)]), .. }) =>
-      index_type(infer(base), infer(i), i.span)
+      @semantic.index_type(infer(base), infer(i), i.span.source_range())
     Call(name, args) => {
       let types = args.value.map(infer)
       guard symbols.resolve(name.value.to_owned())
         is Some(Routine(_, params, result, _)) else {
-        return call_type(name.value, types, expr.span)
+        return @semantic.call_type(name.value, types, expr.span.source_range())
       }
       guard types.length() == params.length() else {
         raise name.span.build_error(
@@ -169,80 +169,6 @@ fn unary_type(
 }
 
 ///|
-fn wider_width(a : Int32?, b : Int32?) -> Int32? {
-  match (a, b) {
-    (Some(x), Some(y)) => Some(x.max(y))
-    _ => None
-  }
-}
-
-///|
-fn numeric_type(a : @semantic.Type, b : @semantic.Type) -> @semantic.Type? {
-  match (a, b) {
-    (Int(x), Int(y)) => Some(Int(wider_width(x, y)))
-    (UInt(x), UInt(y)) => Some(UInt(wider_width(x, y)))
-    (Int(s), UInt(u)) | (UInt(u), Int(s)) =>
-      if s.unwrap_or(32) > u.unwrap_or(32) {
-        Some(Int(s))
-      } else {
-        Some(UInt(u))
-      }
-    (Float(x), Float(y)) => Some(Float(wider_width(x, y)))
-    (Float(x), Int(_) | UInt(_)) | (Int(_) | UInt(_), Float(x)) =>
-      Some(Float(x))
-    (Complex(x), Complex(y) | Float(y)) | (Float(y), Complex(x)) =>
-      Some(Complex(wider_width(x, y)))
-    (Complex(x), Int(_) | UInt(_)) | (Int(_) | UInt(_), Complex(x)) =>
-      Some(Complex(x))
-    _ => None
-  }
-}
-
-///|
-fn arithmetic_type(
-  op : BinaryOp,
-  a : @semantic.Type,
-  b : @semantic.Type,
-) -> @semantic.Type? {
-  match (op, a, b) {
-    (Add | Sub, Duration, Duration)
-    | (Mul | Div, Duration, Int(_) | UInt(_) | Float(_))
-    | (Mul, Int(_) | UInt(_) | Float(_), Duration) => Some(Duration)
-    (Div, Duration, Duration) => Some(Float(None))
-    (Add | Sub, Angle(x), Angle(y)) => Some(Angle(wider_width(x, y)))
-    (Mul | Div, Angle(x), UInt(y)) | (Mul, UInt(y), Angle(x)) if x == y =>
-      Some(Angle(x))
-    (Div, Angle(x), Angle(y)) if x == y => Some(UInt(x))
-    // Represents unsized input angles as real gate parameters.
-    (Add | Sub | Mul | Div, Angle(None), Float(_) | Int(_))
-    | (Add | Sub | Mul | Div, Float(_) | Int(_), Angle(None)) =>
-      Some(Float(None))
-    (Mod, Int(_) | UInt(_), Int(_) | UInt(_)) => numeric_type(a, b)
-    (Mod, _, _) => None
-    _ => numeric_type(a, b)
-  }
-}
-
-///|
-fn comparable(op : BinaryOp, a : @semantic.Type, b : @semantic.Type) -> Bool {
-  match (a, b) {
-    (Bool, Bool) => op is (Equal | NotEqual)
-    (Bit(x), Bit(y)) => x.unwrap_or(1) == y.unwrap_or(1)
-    (Bit(_), Int(_) | UInt(_)) | (Int(_) | UInt(_), Bit(_)) =>
-      op is (Equal | NotEqual)
-    (Bit(w), Bool) | (Bool, Bit(w)) =>
-      w.unwrap_or(1) == 1 && op is (Equal | NotEqual)
-    (Duration, Duration) | (Angle(_), Angle(_)) => true
-    _ =>
-      match numeric_type(a, b) {
-        Some(Complex(_)) => op is (Equal | NotEqual)
-        Some(_) => true
-        None => false
-      }
-  }
-}
-
-///|
 fn binary_type(
   op : Spanned[BinaryOp],
   a : @semantic.Type,
@@ -258,7 +184,7 @@ fn binary_type(
       Bool
     }
     Equal | NotEqual | Less | LessEqual | Greater | GreaterEqual => {
-      guard comparable(op.value, a, b) else {
+      guard @semantic.comparable(a, b, equality=op.value is (Equal | NotEqual)) else {
         raise op.span.build_error("incompatible operands for comparison")
       }
       Bool
@@ -281,7 +207,7 @@ fn binary_type(
       a
     }
     _ => {
-      guard arithmetic_type(op.value, a, b) is Some(result) else {
+      guard @semantic.arithmetic_type(arithmetic_op(op), a, b) is Some(result) else {
         raise op.span.build_error("incompatible operands for arithmetic")
       }
       result
@@ -324,64 +250,325 @@ fn check_assignment(
 }
 
 ///|
-fn index_type(
-  base : @semantic.Type,
-  index : @semantic.Type,
-  span : Span,
-) -> @semantic.Type raise @builder.BuildError {
+fn loop_type(
+  ty : Spanned[Type],
+  symbols : SymbolTable,
+) -> @semantic.Type raise BuildError {
+  let index = resolve_type(ty, symbols)
   guard index is (Int(_) | UInt(_)) else {
-    raise span.build_error("expected an integer index")
+    raise ty.span.build_error("expected int or uint loop variable")
   }
-  match base {
-    Bit(Some(_)) | Int(Some(_)) | UInt(Some(_)) | Angle(Some(_)) => Bit(None)
-    Qubit(Some(_)) => Qubit(None)
-    ArrayType(element, sizes) if sizes.length() == 1 => element
-    ArrayType(element, sizes) if sizes.length() > 1 =>
-      ArrayType(element, ReadOnlyArray::from_array(sizes[1:]))
-    _ => raise span.build_error("cannot index this type")
+  index
+}
+
+///|
+fn contains_exit(stmt : Spanned[Stmt]) -> Bool {
+  match stmt.value {
+    Return(_) | Break | Continue => true
+    Scope(stmts) => stmts.iter().any(contains_exit)
+    If(_, yes, no) =>
+      contains_exit(yes) || (no is Some(other) && contains_exit(other))
+    For(_, _, _, body) | While(_, body) => contains_exit(body)
+    Switch(_, arms) =>
+      arms
+      .iter()
+      .any(arm => {
+        match arm.value {
+          Case(_, body) | Default(body) => body.value.iter().any(contains_exit)
+        }
+      })
+    _ => false
   }
 }
 
 ///|
-fn call_type(
-  name : StringView,
-  args : Array[@semantic.Type],
-  span : Span,
-) -> @semantic.Type raise @builder.BuildError {
-  match (name, args) {
-    ("rotl" | "rotr", [Bit(_) | UInt(Some(_)) as value, Int(_) | UInt(_)]) =>
-      value
-    ("popcount", [Bit(_)]) => UInt(None)
-    ("sin" | "cos" | "tan", [Angle(_)]) => Float(None)
-    ("pow" | "mod", [a, b]) => {
-      guard numeric_type(a, b) is Some(result) else {
-        raise span.build_error("expected numeric arguments")
+fn check_returns(
+  symbols : SymbolTable,
+  def : Subroutine,
+  params : Array[@semantic.Type],
+  result : @semantic.Type,
+) -> Unit raise BuildError {
+  symbols.enter(Definition)
+  defer symbols.leave()
+  for i, p in def.parameters {
+    symbols.bind(p.value.name, Typed(params[i]))
+  }
+  let paths = check_sequence(symbols, def.body.value, result)
+  if !(result is Void) && !(paths is Returns) {
+    raise def.name.span.build_error("missing subroutine return value")
+  }
+}
+
+///|
+/// A break or continue can bypass a later return in the same loop.
+priv enum Paths {
+  FallsThrough
+  Returns
+  MayJump
+}
+
+///|
+fn Paths::merge(self : Paths, other : Paths) -> Paths {
+  match (self, other) {
+    (MayJump, _) | (_, MayJump) => MayJump
+    (Returns, Returns) => Returns
+    _ => FallsThrough
+  }
+}
+
+///|
+fn check_sequence(
+  symbols : SymbolTable,
+  stmts : Array[Spanned[Stmt]],
+  result : @semantic.Type,
+) -> Paths raise BuildError {
+  let mut jumps = false
+  for stmt in stmts {
+    match check_statement(symbols, stmt, result) {
+      Returns => return if jumps { MayJump } else { Returns }
+      MayJump => jumps = true
+      FallsThrough => ()
+    }
+  }
+  if jumps {
+    MayJump
+  } else {
+    FallsThrough
+  }
+}
+
+///|
+fn check_block(
+  symbols : SymbolTable,
+  body : Spanned[Stmt],
+  result : @semantic.Type,
+) -> Paths raise BuildError {
+  if body.value is Scope(_) {
+    return check_statement(symbols, body, result)
+  }
+  symbols.enter(Block)
+  defer symbols.leave()
+  check_statement(symbols, body, result)
+}
+
+///|
+fn check_statement(
+  symbols : SymbolTable,
+  stmt : Spanned[Stmt],
+  result : @semantic.Type,
+) -> Paths raise BuildError {
+  match stmt.value {
+    Return(None) => {
+      guard result is Void else {
+        raise stmt.span.build_error("expected a return value")
       }
-      result
+      Returns
     }
-    (_, [Int(_) | UInt(_) | Float(_)]) if @builder.math_function(name)
-      is Some(_) => Float(None)
-    _ => raise span.build_error("invalid arguments for '\{name}'")
+    Return(Some(value)) => {
+      guard !(result is Void) else {
+        raise stmt.span.build_error("a void subroutine cannot return a value")
+      }
+      check_return_type(symbols, value, result)
+      Returns
+    }
+    Scope(stmts) => {
+      symbols.enter(Block)
+      defer symbols.leave()
+      check_sequence(symbols, stmts, result)
+    }
+    If(cond, yes, no) => {
+      let left = check_block(symbols, yes, result)
+      let right = if no is Some(other) {
+        check_block(symbols, other, result)
+      } else {
+        Paths::FallsThrough
+      }
+      match known_condition(symbols, cond) {
+        Some(true) => left
+        Some(false) => right
+        _ => left.merge(right)
+      }
+    }
+    While(cond, body) => {
+      let taken = known_condition(symbols, cond)
+      symbols.enter(Loop)
+      defer symbols.leave()
+      let paths = check_statement(symbols, body, result)
+      if taken is Some(true) && paths is Returns {
+        Returns
+      } else {
+        FallsThrough
+      }
+    }
+    For(ty, name, domain, body) => {
+      let nonempty = nonempty_domain(symbols, domain.value)
+      let index = loop_type(ty, symbols)
+      symbols.enter(Loop)
+      defer symbols.leave()
+      symbols.bind(name, Typed(index))
+      let paths = check_statement(symbols, body, result)
+      if paths is Returns && nonempty {
+        Returns
+      } else {
+        FallsThrough
+      }
+    }
+    Switch(cond, arms) => check_switch_returns(symbols, cond, arms, result)
+    Break | Continue => {
+      guard symbols.scope.in_loop() else {
+        raise stmt.span.build_error("loop jump outside a loop")
+      }
+      MayJump
+    }
+    _ => {
+      check_local_decl(symbols, stmt)
+      FallsThrough
+    }
   }
 }
 
 ///|
-fn concat_type(
-  a : @semantic.Type,
-  b : @semantic.Type,
-  span : Span,
-) -> @semantic.Type raise @builder.BuildError {
-  fn total(x : Int32?, y : Int32?) -> Int32? raise @builder.BuildError {
-    let l = x.unwrap_or(1)
-    let r = y.unwrap_or(1)
-    guard l <= 2147483647 - r else {
-      raise span.build_error("concatenation is too large")
+/// Keep local names in scope when checking the types of later returns.
+fn check_local_decl(
+  symbols : SymbolTable,
+  stmt : Spanned[Stmt],
+) -> Unit raise BuildError {
+  match stmt.value {
+    Constant(ty, name, init) => {
+      let target = resolve_type(ty, symbols)
+      let symbol : Symbol = Const(
+        eval_constant(symbols, init).convert(target, init.span.source_range()),
+      ) catch {
+        _ => Typed(target)
+      }
+      symbols.bind(name, symbol)
     }
-    Some(l + r)
+    Alias(name, parts) => {
+      let mut ty = None
+      for part in parts {
+        let current = expr_type(symbols, part) catch { _ => return }
+        ty = Some(
+          if ty is Some(prev) {
+            @semantic.concat_type(prev, current, part.span.source_range())
+          } else {
+            current
+          },
+        )
+      }
+      if ty is Some(t) {
+        symbols.bind(name, Typed(t))
+      }
+    }
+    ClassicalDecl(ty, name, _) =>
+      symbols.bind(name, Typed(resolve_type(ty, symbols)))
+    _ => ()
   }
-  match (a, b) {
-    (Bit(x), Bit(y)) => Bit(total(x, y))
-    (Qubit(x), Qubit(y)) => Qubit(total(x, y))
-    _ => raise span.build_error("cannot concatenate qubits and classical bits")
+}
+
+///|
+/// A condition that reads a parameter is unknown until the call.
+fn known_condition(symbols : SymbolTable, cond : Spanned[Expr]) -> Bool? {
+  Some(eval_const_expr(symbols, cond).truth(cond.span.source_range())) catch {
+    _ => None
+  }
+}
+
+///|
+fn nonempty_domain(symbols : SymbolTable, domain : Iteration) -> Bool {
+  match domain {
+    Set(values) => !values.is_empty()
+    Range({ value: { start: Some(start), stop: Some(stop), step, }, .. }) => {
+      fn integer(expr : Spanned[Expr]) -> Int32 raise BuildError {
+        eval_const_integer(symbols, expr)
+      }
+      try {
+        let stride = step.map(integer).unwrap_or(1)
+        if stride > 0 {
+          integer(start) <= integer(stop)
+        } else {
+          stride < 0 && integer(start) >= integer(stop)
+        }
+      } catch {
+        _ => false
+      }
+    }
+    _ => false
+  }
+}
+
+///|
+fn check_switch_returns(
+  symbols : SymbolTable,
+  cond : Spanned[Expr],
+  arms : Array[Spanned[SwitchArm]],
+  result : @semantic.Type,
+) -> Paths raise BuildError {
+  let mut paths = Paths::Returns
+  let mut fallback = None
+  let cases = Map([])
+  for arm in arms {
+    guard fallback is None else {
+      raise arm.span.build_error("default must appear once and last")
+    }
+    let body = match arm.value {
+      Case(_, body) | Default(body) => body
+    }
+    let branch = check_statement(
+      symbols,
+      { value: Scope(body.value), span: body.span, },
+      result,
+    )
+    paths = paths.merge(branch)
+    match arm.value {
+      Case(values, _) =>
+        for v in values {
+          let n = eval_const_integer(symbols, v)
+          guard !cases.contains(n) else {
+            raise v.span.build_error("duplicate switch label")
+          }
+          cases[n] = branch
+        }
+      Default(_) => fallback = Some(branch)
+    }
+  }
+  guard !cases.is_empty() else {
+    raise cond.span.build_error("switch requires a case")
+  }
+  let target = eval_const_integer(symbols, cond) catch {
+    _ => return if fallback is None { paths.merge(FallsThrough) } else { paths }
+  }
+  cases.get(target).unwrap_or(fallback.unwrap_or(FallsThrough))
+}
+
+///|
+fn check_return_type(
+  symbols : SymbolTable,
+  value : Spanned[Value],
+  result : @semantic.Type,
+) -> Unit raise BuildError {
+  let ty : @semantic.Type = match value.value {
+    Expression(expr) => expr_type(symbols, expr)
+    Measure({ value: Hardware(_), .. }) => Bit(None)
+    Measure({ value: Register(ref_), .. }) => {
+      guard result is Bit(_) else {
+        raise value.span.build_error("incompatible subroutine return type")
+      }
+      match ref_.indices {
+        [] => {
+          guard symbols.resolve(ref_.name.value.to_owned())
+            is Some(Typed(Qubit(width))) else {
+            // Aliases are resolved when their qubits are bound.
+            return
+          }
+          Bit(width)
+        }
+        [{ value: Items([Single(_)]), .. }] => Bit(None)
+        [{ value: Set(items), .. }] => Bit(Some(items.length()))
+        _ => return
+      }
+    }
+  }
+  guard ty.can_assign_to(result) else {
+    raise value.span.build_error("incompatible subroutine return type")
   }
 }

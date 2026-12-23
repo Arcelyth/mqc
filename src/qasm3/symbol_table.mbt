@@ -7,6 +7,8 @@ priv enum Symbol {
   Decl(Binding)
   Const(EvalValue)
   Input(EvalValue)
+  // Represents a variable whose type is known but whose value is unknown during semantic analysis
+  Typed(@semantic.Type)
   Routine(Subroutine, Array[@semantic.Type], @semantic.Type, Int32)
   Formal(@builder.GateFormal)
   Index(() -> Int32, @semantic.Type)

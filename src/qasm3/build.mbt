@@ -202,7 +202,10 @@ fn Builder::statement(
     Constant(ty, name, init) => {
       let target = resolve_type(ty, b.symbols)
       let value = eval_constant(b.symbols, init)
-      b.symbols.bind(name, Const(value.convert(target, init.span)))
+      b.symbols.bind(
+        name,
+        Const(value.convert(target, init.span.source_range())),
+      )
     }
     Alias(name, parts) =>
       b.symbols.bind(name, Decl(Alias(b.resolve_alias(name, parts))))
@@ -290,21 +293,29 @@ fn Builder::eval(
     Identifier(name) => eval_name(b.symbols, name, expr.span, false)
     Group(inner) => eval(inner)
     Cast(ty, arg) =>
-      eval(arg).convert(resolve_type(ty, b.symbols), expr.span, explicit=true)
+      eval(arg).convert(
+        resolve_type(ty, b.symbols),
+        expr.span.source_range(),
+        explicit=true,
+      )
     Unary({ value: Neg, .. }, { value: Literal(Integer(text)), .. }) =>
       integer_literal(text, expr.span, negative=true)
-    Unary(op, arg) => eval(arg).unary(op)
+    Unary(op, arg) => eval_unary(eval(arg), op)
     Binary(op, left, right) => {
       let lhs = eval(left)
       if short_circuit(b.symbols, lhs, op, right) is Some(result) {
         return result
       }
-      lhs.binary(op, eval(right))
+      eval_binary(lhs, op, eval(right))
     }
     Call(name, args) => {
       guard b.symbols.resolve(name.value.to_owned())
         is Some(Routine(_, _, _, _)) else {
-        return eval_call(name.value, args.value.map(eval), expr.span)
+        return @semantic.eval_builtin(
+          name.value,
+          args.value.map(eval),
+          expr.span.source_range(),
+        )
       }
       guard !(b.symbols.scope.kind is Definition) else {
         raise name.span.build_error("subroutine call is not allowed here")
@@ -315,7 +326,7 @@ fn Builder::eval(
       value
     }
     Index(base, { value: Items([Single(i)]), .. }) =>
-      eval(base).index(eval(i), base.span, i.span)
+      eval(base).index(eval(i), base.span.source_range(), i.span.source_range())
     Literal(literal) => eval_literal(literal, expr.span)
     _ => raise expr.span.build_error("unsupported constant expression")
   }
@@ -326,7 +337,7 @@ fn Builder::eval_integer(
   b : Builder,
   expr : Spanned[Expr],
 ) -> Int32 raise BuildError {
-  b.eval(expr).integer(expr.span)
+  b.eval(expr).integer(expr.span.source_range())
 }
 
 ///|
@@ -512,7 +523,7 @@ fn Builder::resolve_call(
   {
     name,
     gate,
-    arguments: args.map(e => b.eval(e).numeric(e.span)),
+    arguments: args.map(e => b.eval(e).numeric(e.span.source_range())),
     modifiers,
     span: call.name.span.source_range(),
   }
@@ -584,30 +595,8 @@ fn Builder::define_subroutine(
   def : Subroutine,
 ) -> Unit raise BuildError {
   let result = def.result.map(ty => resolve_type(ty, b.symbols)).unwrap_or(Void)
-  let names = Map([])
-  let types = def.parameters.map(p => {
-    let name = p.value.name
-    let key = name.value.to_owned()
-    guard !names.contains(key) && @builder.math_constant(name.value) is None else {
-      raise name.span.build_error("'\{key}' is already declared")
-    }
-    names[key] = ()
-    resolve_type(p.value.ty, b.symbols)
-  })
-  for stmt in def.body.value {
-    match stmt.value {
-      Return(Some(_)) if result is Void =>
-        raise stmt.span.build_error("a void subroutine cannot return a value")
-      Return(None) if !(result is Void) =>
-        raise stmt.span.build_error("expected a return value")
-      Return(_) => break
-      _ => continue
-    }
-  } nobreak {
-    if !(result is Void) {
-      raise def.name.span.build_error("missing subroutine return value")
-    }
-  }
+  let types = def.parameters.map(p => resolve_type(p.value.ty, b.symbols))
+  check_returns(b.symbols, def, types, result)
   b.symbols.bind(def.name, Routine(def, types, result, b.symbols.next_id))
 }
 
@@ -630,7 +619,7 @@ fn Builder::argument(
   guard value.ty().can_assign_to(target) else {
     raise expr.span.build_error("incompatible subroutine argument type")
   }
-  Input(value.coerce(target, expr.span))
+  Input(value.coerce(target, expr.span.source_range()))
 }
 
 ///|
@@ -659,14 +648,165 @@ fn Builder::call_subroutine(
   for i, p in def.parameters {
     b.symbols.bind(p.value.name, values[i])
   }
-  for stmt in def.body.value {
-    match stmt.value {
-      Return(None) => return Void
-      Return(Some(value)) => return b.return_value(value, result)
-      _ => b.statement(stmt)
+  match b.run_statements(def.body.value, result) {
+    Returned(value) => value
+    Next if result is Void => Void
+    Next => raise def.name.span.build_error("missing subroutine return value")
+    Break | Continue => raise name.span.build_error("loop jump outside a loop")
+  }
+}
+
+///|
+priv enum Flow {
+  Next
+  Break
+  Continue
+  Returned(CallResult)
+}
+
+///|
+fn Builder::run_statements(
+  b : Builder,
+  stmts : Array[Spanned[Stmt]],
+  result : @semantic.Type,
+) -> Flow raise BuildError {
+  for stmt in stmts {
+    let flow = b.run_statement(stmt, result)
+    if !(flow is Next) {
+      return flow
     }
   }
-  Void
+  Next
+}
+
+///|
+fn Builder::run_block(
+  b : Builder,
+  body : Spanned[Stmt],
+  result : @semantic.Type,
+) -> Flow raise BuildError {
+  b.symbols.enter(Block)
+  defer b.symbols.leave()
+  match body.value {
+    Scope(stmts) => b.run_statements(stmts, result)
+    _ => b.run_statement(body, result)
+  }
+}
+
+///|
+fn Builder::run_statement(
+  b : Builder,
+  stmt : Spanned[Stmt],
+  result : @semantic.Type,
+) -> Flow raise BuildError {
+  match stmt.value {
+    Return(None) => Returned(Void)
+    Return(Some(value)) => Returned(b.return_value(value, result))
+    Break => Break
+    Continue => Continue
+    Scope(_) => b.run_block(stmt, result)
+    If(cond, yes, no) if contains_exit(stmt) => {
+      guard b.predicate(cond, 0) is Known(taken) else {
+        raise cond.span.build_error(
+          "subroutine control flow depends on a runtime value",
+        )
+      }
+      if taken {
+        b.run_block(yes, result)
+      } else if no is Some(other) {
+        b.run_block(other, result)
+      } else {
+        Next
+      }
+    }
+    For(ty, name, domain, body) if contains_exit(body) =>
+      b.run_for(ty, name, domain, body, result)
+    While(cond, body) if contains_exit(body) => b.run_while(cond, body, result)
+    Switch(cond, arms) if contains_exit(stmt) =>
+      b.run_switch(cond, arms, result)
+    _ => {
+      b.statement(stmt)
+      Next
+    }
+  }
+}
+
+///|
+fn Builder::run_while(
+  b : Builder,
+  cond : Spanned[Expr],
+  body : Spanned[Stmt],
+  result : @semantic.Type,
+) -> Flow raise BuildError {
+  guard b.pure_predicate(cond, 0) is Known(taken) else {
+    raise cond.span.build_error(
+      "subroutine control flow depends on a runtime value",
+    )
+  }
+  if !taken {
+    return Next
+  }
+  b.symbols.enter(Loop)
+  defer b.symbols.leave()
+  match b.run_statement(body, result) {
+    Returned(_) as flow => flow
+    Break => Next
+    Next | Continue =>
+      raise cond.span.build_error("constant true while loop cannot exit")
+  }
+}
+
+///|
+fn Builder::run_for(
+  b : Builder,
+  ty : Spanned[Type],
+  name : Spanned[StringView],
+  domain : Spanned[Iteration],
+  body : Spanned[Stmt],
+  result : @semantic.Type,
+) -> Flow raise BuildError {
+  let index = loop_type(ty, b.symbols)
+  let (count, value) = b.loop_values(domain, index)
+  for i in 0..<count {
+    b.budget.reserve(1, domain.span.source_range())
+    b.symbols.enter(Loop)
+    defer b.symbols.leave()
+    let current = value(i)
+    b.symbols.bind(name, Index(() => current, index))
+    match b.run_statement(body, result) {
+      Returned(_) as flow => return flow
+      Break => break
+      Next | Continue => continue
+    }
+  }
+  Next
+}
+
+///|
+fn Builder::run_switch(
+  b : Builder,
+  cond : Spanned[Expr],
+  arms : Array[Spanned[SwitchArm]],
+  result : @semantic.Type,
+) -> Flow raise BuildError {
+  guard b.switch_target(cond) is Constant(target) else {
+    raise cond.span.build_error(
+      "subroutine control flow depends on a runtime value",
+    )
+  }
+  for arm in arms {
+    let body = match arm.value {
+      Case(values, body) => {
+        if !values.iter().any(v => eval_const_integer(b.symbols, v) == target) {
+          continue
+        }
+        body
+      }
+      Default(body) => body
+    }
+    return b.run_block({ value: Scope(body.value), span: body.span, }, result)
+  }
+  Next
 }
 
 ///|
@@ -708,7 +848,7 @@ fn Builder::return_value(
     Measurement(qs, span) if bit_type(qs).can_assign_to(result) =>
       Measurement(qs, span)
     Scalar(v) if v.ty().can_assign_to(result) =>
-      Scalar(v.coerce(result, value.span))
+      Scalar(v.coerce(result, value.span.source_range()))
     _ => raise value.span.build_error("incompatible subroutine return type")
   }
 }
@@ -904,7 +1044,7 @@ fn Builder::predicate(
         Boolean(v) => if v { 1 } else { 0 }
         Bits(n, w) if w.unwrap_or(1) == bits.width() && n.bit_length() <= 31 =>
           n.to_int()
-        v => v.integer(r.span)
+        v => v.integer(r.span.source_range())
       }
       guard value >= 0 else {
         raise r.span.build_error("expected a nonnegative bit value")
@@ -926,7 +1066,7 @@ fn Builder::predicate(
       guard value.ty() is (Bool | Bit(_)) else {
         raise expr.span.build_error("expected a Boolean or bit condition")
       }
-      Known(value.truth(expr.span))
+      Known(value.truth(expr.span.source_range()))
     }
   }
 }
@@ -1034,9 +1174,7 @@ fn Builder::switch(
     }
     match arm.value {
       Case(values, body) => {
-        let labels = values.map(v => {
-          eval_const_expr(b.symbols, v).integer(v.span)
-        })
+        let labels = values.map(v => eval_const_integer(b.symbols, v))
         cases.push((labels, b.scope_body(body)))
       }
       Default(body) => default = Some(b.scope_body(body))
@@ -1128,10 +1266,7 @@ fn Builder::for_loop(
   domain : Spanned[Iteration],
   body : Spanned[Stmt],
 ) -> Unit raise BuildError {
-  let index_type = resolve_type(ty, b.symbols)
-  guard index_type is (Int(_) | UInt(_)) else {
-    raise ty.span.build_error("expected int or uint loop variable")
-  }
+  let index_type = loop_type(ty, b.symbols)
   let (count, value) = b.loop_values(domain, index_type)
   b.budget.reserve(1, domain.span.source_range())
   if count == 0 {
@@ -1265,7 +1400,7 @@ fn Builder::resolve_alias(
     let current = selection_type(selected)
     ty = Some(
       if ty is Some(prev) {
-        concat_type(prev, current, part.span)
+        @semantic.concat_type(prev, current, part.span.source_range())
       } else {
         current
       },

@@ -427,3 +427,68 @@ test "register measurement returns preserve slice order" {
     (1U, 1U),
   ])
 }
+
+///|
+test "a conditional return exits only its own call" {
+  let source =
+    #|def absolute(int x) -> int {
+    #|  if (x < 0) { return -x; }
+    #|  return x;
+    #|}
+    #|qubit[3] q;
+    #|reset q[absolute(-2)];
+    #|reset q[absolute(1)];
+  let ops = @qasm3.loads(source).instructions().collect()
+  assert_eq(ops.map(op => op.targets()[0].id()), [2U, 1U])
+}
+
+///|
+test "return exits nested loops after the selected iteration" {
+  let source =
+    #|def pick(qubit[4] q, int n) -> int {
+    #|  for int i in [0:3] {
+    #|    if (i == 0) continue;
+    #|    reset q[i];
+    #|    while (true) {
+    #|      if (i == n) return i;
+    #|      break;
+    #|    }
+    #|  }
+    #|  return 0;
+    #|}
+    #|qubit[4] q;
+    #|reset q[pick(q, 2)];
+  let ops = @qasm3.loads(source).instructions().collect()
+  assert_eq(ops.map(op => op.targets()[0].id()), [1U, 2U, 2U])
+}
+
+///|
+test "switch forwards only the selected measurement return" {
+  let source =
+    #|def read(qubit[2] q, int n) -> bit {
+    #|  switch (n) {
+    #|    case 1, 2 { return measure q[1]; }
+    #|    default { return measure q[0]; }
+    #|  }
+    #|}
+    #|qubit[2] q;
+    #|bit a = read(q, 2);
+    #|bit b = read(q, 3);
+  let ops = @qasm3.loads(source).instructions().collect()
+  assert_eq(ops.map(op => (op.targets()[0].id(), op.clbits()[0].id())), [
+    (1U, 0U),
+    (0U, 1U),
+  ])
+}
+
+///|
+test "early void return skips the rest of the loop and subroutine" {
+  let source =
+    #|def stop(qubit q) {
+    #|  for int i in [0:1000000] { if (i == 0) return; }
+    #|  reset q;
+    #|}
+    #|qubit q;
+    #|stop(q);
+  assert_eq(@qasm3.loads(source, max_instructions=3).length(), 0)
+}
