@@ -33,7 +33,7 @@ fn eval_initializer(
     raise init.span.build_error("expected a constant initializer")
   }
   let value = eval_expr(symbols, expr, constant~)
-  guard !(value is Symbolic(_)) else {
+  guard !(value is Symbolic(_, _)) else {
     raise expr.span.build_error("expected a constant value")
   }
   value
@@ -47,18 +47,18 @@ fn eval_name(
   constant : Bool,
 ) -> EvalValue raise @builder.BuildError {
   if @builder.math_constant(name) is Some(n) {
-    return Real(n)
+    return Real(n, None)
   }
   match symbols.resolve(name.to_owned()) {
-    Some(Const(value)) => value
-    Some(Formal(Angle(i))) => Symbolic(Parameter(i, span.source_range()))
+    Some(Const(value)) | Some(Input(value)) => value
+    Some(Formal(Angle(i))) =>
+      Symbolic(Parameter(i, span.source_range()), Float(None))
     Some(Formal(Qubit(_))) =>
       raise span.build_error("qubit used as a numeric parameter")
-    Some(Decl(Constant(n))) => Symbolic(Fixed(n))
     Some(Decl(Duration(t))) if !constant => Duration(t)
-    Some(Index(_)) if constant =>
+    Some(Index(_, _)) if constant =>
       raise span.build_error("loop variable '\{name}' is not a constant")
-    Some(Index(index)) => Integer(index(), Int(None))
+    Some(Index(index, ty)) => Integer(index(), ty)
     _ => raise span.build_error("unknown numeric parameter '\{name}'")
   }
 }
@@ -95,7 +95,7 @@ fn float_literal(
   guard n.is_finite() else {
     raise span.build_error("float literal must be finite")
   }
-  Real(n)
+  Real(n, None)
 }
 
 ///|
@@ -114,7 +114,7 @@ fn eval_literal(
       let bits = @string.parse_bigint(digits, radix=2) catch {
         _ => raise span.build_error("invalid bit string")
       }
-      Bits(bits, digits.length())
+      Bits(bits, Some(digits.length()))
     }
     Imaginary(_) => raise span.build_error("complex values are unsupported")
   }
@@ -145,21 +145,30 @@ fn eval_expr(
     Binary(op, left, right) => {
       let a = eval(left)
       match op.value {
-        LogicalAnd =>
-          Boolean(a.truth(left.span) && eval(right).truth(right.span))
-        LogicalOr =>
-          Boolean(a.truth(left.span) || eval(right).truth(right.span))
+        LogicalAnd | LogicalOr => {
+          let value = a.truth(left.span)
+          if value != (op.value is LogicalAnd) {
+            ignore(binary_type(op, a.ty(), expr_type(symbols, right)))
+            return Boolean(value)
+          }
+          let b = eval(right)
+          ignore(binary_type(op, a.ty(), b.ty()))
+          Boolean(b.truth(right.span))
+        }
         _ => a.binary(op, eval(right))
       }
     }
     Call(name, args) => eval_call(name.value, args.value.map(eval), expr.span)
     Index(base, { value: Items([Single(i)]), .. }) => {
-      let (bits, w) = eval(base).bit_pattern(base.span)
-      let index = eval(i).integer(i.span)
+      let value = eval(base)
+      let position = eval(i)
+      ignore(index_type(value.ty(), position.ty(), i.span))
+      let (bits, w) = value.bit_pattern(base.span)
+      let index = position.integer(i.span)
       guard index >= -w && index < w else {
         raise i.span.build_error("bit index out of bounds")
       }
-      Bits((bits >> (if index < 0 { index + w } else { index })) & 1N, 1)
+      Bits((bits >> (if index < 0 { index + w } else { index })) & 1N, None)
     }
     _ => raise expr.span.build_error("unsupported constant expression")
   }
@@ -171,11 +180,9 @@ fn eval_call(
   args : Array[EvalValue],
   span : Span,
 ) -> EvalValue raise @builder.BuildError {
+  let result = call_type(name, args.map(a => a.ty()), span)
   match (name, args) {
     ("rotl" | "rotr", [arg, distance]) => {
-      guard arg is (Bits(_, _) | Integer(_, UInt(_))) else {
-        raise span.build_error("rotation expects bits or an unsigned integer")
-      }
       let (bits, width) = arg.bit_pattern(span)
       let n = distance.integer(span) % width
       let shift = if name == "rotl" { n } else { -n }
@@ -185,7 +192,7 @@ fn eval_call(
       arg.with_bits(result, width, span)
     }
     ("pow", [a, Integer(b, _)]) if b < 0 =>
-      a.binary({ value: Pow, span, }, Real(b.to_double()))
+      a.binary({ value: Pow, span, }, Real(b.to_double(), None))
     ("pow", [a, b]) => a.binary({ value: Pow, span, }, b)
     ("mod", [a, b]) => {
       if a is Integer(_, _) && b is Integer(_, _) {
@@ -198,7 +205,7 @@ fn eval_call(
       guard n.is_finite() else {
         raise span.build_error("numeric expression must be finite")
       }
-      Real(n)
+      Real(n, None)
     }
     ("popcount", [Bits(bits, _)]) => {
       let mut count = 0
@@ -216,10 +223,10 @@ fn eval_call(
         f,
         arg.numeric(span),
       )
-      if arg is Symbolic(_) {
-        Symbolic(expr)
+      if arg is Symbolic(_, _) {
+        Symbolic(expr, result)
       } else {
-        EvalValue::fold(expr)
+        EvalValue::fold(expr, result, span)
       }
     }
     _ => raise span.build_error("invalid arguments for '\{name}'")

@@ -43,3 +43,50 @@ test "integer widths bound constant initializers and loop values" {
     assert_true(load_error(source).message.contains("loop variable type"))
   }
 }
+
+///|
+test "unsigned arithmetic keeps the wider width for the next bitwise operation" {
+  let source =
+    #|const uint[3] a = 2;
+    #|const uint[4] b = 4;
+    #|qubit[~(a + b)] q;
+  assert_eq(@qasm3.loads(source).qids().length(), 9)
+}
+
+///|
+test "float arithmetic rounds at the result precision" {
+  let source =
+    #|const float[32] a = 16777216.0;
+    #|const float[32] b = 1.0;
+    #|qubit[int((a + b) - a) + 1] q;
+  assert_eq(@qasm3.loads(source).qids().length(), 1)
+}
+
+///|
+test "short circuit checks operand types without evaluating division" {
+  ignore(@qasm3.loads("const bool b = true || (1 / 0 == 0);"))
+  let error = load_error("const bool b = false && (1ns + 1 == 2ns);")
+  assert_true(error.message.contains("incompatible operands for arithmetic"))
+}
+
+///|
+test "operators reject invalid types at the operator" {
+  for
+    (expr, message) in [
+      ("~true", "unary operator"),
+      ("1ns == 1", "comparison"),
+      ("\"10\" & \"1\"", "matching types and widths"),
+      ("int[2](\"101\")", "invalid cast"),
+      ("\"10\"[false]", "integer index"),
+    ] {
+    assert_true(
+      load_error("const bool b = " + expr + ";").message.contains(message),
+    )
+  }
+}
+
+///|
+test "compound assignment validates the operation before circuit generation" {
+  let error = load_error("bit[3] b; b ^= \"01\";")
+  assert_true(error.message.contains("matching types and widths"))
+}

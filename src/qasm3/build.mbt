@@ -168,13 +168,16 @@ fn Builder::global_statement(
       }
     }
     Input(ty, name) => {
-      guard resolve_type(ty, b.symbols) is (Float(_) | Angle(_)) else {
+      let input_type = resolve_type(ty, b.symbols)
+      guard input_type is (Float(_) | Angle(_)) else {
         raise ty.span.build_error("expected a float or angle input")
       }
       let param = @circuit.Parameter::new(name.value.to_owned())
       b.symbols.bind(
         name,
-        Decl(Constant({ value: param.expr(), integer: false, })),
+        Input(
+          Symbolic(Fixed({ value: param.expr(), integer: false, }), input_type),
+        ),
       )
     }
     GateDef(def) => b.define_gate(def)
@@ -203,12 +206,16 @@ fn Builder::statement(
     Alias(name, parts) =>
       b.symbols.bind(name, Decl(Alias(b.resolve_alias(name, parts))))
     Assignment(target, op, value) => {
+      let dest = b.select(target.value, Classical)
+      if value.value is Expression(expr) {
+        check_assignment(op, bit_type(dest), expr_type(b.symbols, expr))
+      }
       guard op.value is Assign && value.value is Measure(source) else {
         raise stmt.span.build_error(
           "only measurement assignments are supported",
         )
       }
-      b.measure(source, Some(b.select(target.value, Classical)))
+      b.measure(source, Some(dest))
     }
     Measure(source, target) =>
       b.measure(source, target.map(t => b.select(t.value, Classical)))
@@ -643,6 +650,7 @@ fn Builder::predicate(
       let is_and = op.value is LogicalAnd
       let left = b.predicate(l, depth + 1)
       if left is Known(value) && value != is_and {
+        ignore(binary_type(op, Bool, expr_type(b.symbols, r)))
         return left
       }
       let right = b.predicate(r, depth + 1)
@@ -659,9 +667,12 @@ fn Builder::predicate(
     }
     Binary(op, l, r) if op.value is (Equal | NotEqual) && b.is_wire(l) => {
       let bits = b.select(wire_ref(l), Classical)
-      let value = match eval_expr(b.symbols, r) {
+      let rhs = eval_expr(b.symbols, r)
+      ignore(binary_type(op, bit_type(bits), rhs.ty()))
+      let value = match rhs {
         Boolean(v) => if v { 1 } else { 0 }
-        Bits(n, w) if w == bits.width() && n.bit_length() <= 31 => n.to_int()
+        Bits(n, w) if w.unwrap_or(1) == bits.width() && n.bit_length() <= 31 =>
+          n.to_int()
         v => v.integer(r.span)
       }
       guard value >= 0 else {
@@ -679,7 +690,13 @@ fn Builder::predicate(
         bits: b.select(wire_ref(expr), Classical),
         expected: None,
       })
-    _ => Known(eval_expr(b.symbols, expr).truth(expr.span))
+    _ => {
+      let value = eval_expr(b.symbols, expr)
+      guard value.ty() is (Bool | Bit(_)) else {
+        raise expr.span.build_error("expected a Boolean or bit condition")
+      }
+      Known(value.truth(expr.span))
+    }
   }
 }
 
@@ -894,10 +911,13 @@ fn Builder::for_loop(
     defer b.symbols.leave()
     b.symbols.bind(
       name,
-      Index(() => {
-        used = true
-        current
-      }),
+      Index(
+        () => {
+          used = true
+          current
+        },
+        index_type,
+      ),
     )
     let sub = { ..b, ops: [], phases: [], }
     sub.block_contents(body)
@@ -999,18 +1019,19 @@ fn Builder::resolve_alias(
   if parts is [part] {
     return resolve(part)
   }
-  let mut kind : WireKind? = None
+  let mut ty : @semantic.Type? = None
   let seen = Map([])
   let items = []
   for part in parts {
     let selected = resolve(part)
-    let current = selected.kind()
-    guard kind is None || kind == Some(current) else {
-      raise part.span.build_error(
-        "cannot concatenate qubits and classical bits",
-      )
-    }
-    kind = Some(current)
+    let current = selection_type(selected)
+    ty = Some(
+      if ty is Some(prev) {
+        concat_type(prev, current, part.span)
+      } else {
+        current
+      },
+    )
     for lane in 0..<selected.width() {
       let id = selected.wire(lane)
       guard !seen.contains(id) else {

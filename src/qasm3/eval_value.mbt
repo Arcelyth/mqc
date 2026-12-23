@@ -3,11 +3,22 @@
 /// depend on an input or a gate parameter must wait for parameter binding.
 priv enum EvalValue {
   Integer(Int32, @semantic.Type)
-  Real(Double)
+  Real(Double, Int32?)
   Boolean(Bool)
-  Bits(@bigint.BigInt, Int32)
+  Bits(@bigint.BigInt, Int32?)
   Duration(@builder.TimeValue)
-  Symbolic(@builder.NumericExpr)
+  Symbolic(@builder.NumericExpr, @semantic.Type)
+}
+
+///|
+fn EvalValue::ty(self : EvalValue) -> @semantic.Type {
+  match self {
+    Integer(_, ty) | Symbolic(_, ty) => ty
+    Real(_, width) => Float(width)
+    Boolean(_) => Bool
+    Bits(_, width) => Bit(width)
+    Duration(_) => Duration
+  }
 }
 
 ///|
@@ -28,7 +39,7 @@ fn EvalValue::real(
 ) -> Double raise @builder.BuildError {
   match self {
     Integer(n, _) => n.to_double()
-    Real(n) => n
+    Real(n, _) => n
     _ => raise span.build_error("expected a constant number")
   }
 }
@@ -42,7 +53,7 @@ fn EvalValue::truth(
     Boolean(b) => b
     Integer(i, _) => i != 0
     Bits(n, _) => n != 0N
-    Real(x) => x != 0.0
+    Real(x, _) => x != 0.0
     _ => raise span.build_error("expected a constant condition")
   }
 }
@@ -54,8 +65,8 @@ fn EvalValue::numeric(
 ) -> @builder.NumericExpr raise @builder.BuildError {
   match self {
     Duration(t) => Time(t, span.source_range())
-    Symbolic(expr) => expr
-    Integer(_, _) | Real(_) =>
+    Symbolic(expr, _) => expr
+    Integer(_, _) | Real(_, _) =>
       Fixed({
         value: @circuit.ParamExpr::constant(self.real(span)),
         integer: self is Integer(_, _),
@@ -68,16 +79,18 @@ fn EvalValue::numeric(
 /// Reuse the arithmetic and duration checks used by gate expressions.
 fn EvalValue::fold(
   expr : @builder.NumericExpr,
+  ty : @semantic.Type,
+  span : Span,
 ) -> EvalValue raise @builder.BuildError {
   if expr is Time(t, _) {
     return Duration(t)
   }
   let n = expr.eval([])
-  guard n.value is Constant(value) else { return Symbolic(expr) }
+  guard n.value is Constant(value) else { return Symbolic(expr, ty) }
   if n.integer {
-    Integer(value.to_int(), Int(None))
+    EvalValue::Integer(value.to_int(), Int(None)).convert(ty, span)
   } else {
-    Real(value)
+    EvalValue::Real(value, None).convert(ty, span)
   }
 }
 
@@ -88,15 +101,18 @@ fn EvalValue::convert(
   span : Span,
   explicit~ : Bool = false,
 ) -> EvalValue raise @builder.BuildError {
+  if explicit && !self.ty().can_cast_to(target) {
+    raise span.build_error("invalid cast between these types")
+  }
   match (self, target) {
     (Boolean(_), Bool) | (Duration(_), Duration) if !explicit => self
-    (Bits(_, n), Bit(w)) if w.unwrap_or(1) == n => self
+    (Bits(bits, n), Bit(w)) if w.unwrap_or(1) == n.unwrap_or(1) => Bits(bits, w)
     (_, Bool) if explicit => Boolean(self.truth(span))
     (Boolean(b), Bit(w)) if explicit && w.unwrap_or(1) == 1 =>
-      Bits(if b { 1N } else { 0N }, 1)
-    (Integer(_, ty), Bit(_)) if explicit && ty.can_cast_to(target) => {
-      let (bits, width) = self.bit_pattern(span)
-      Bits(bits, width)
+      Bits(if b { 1N } else { 0N }, w)
+    (Integer(_, _), Bit(w)) if explicit => {
+      let (bits, _) = self.bit_pattern(span)
+      Bits(bits, w)
     }
     (_, Int(_) | UInt(_)) => {
       let n = self.to_integer(target, span, explicit)
@@ -111,13 +127,13 @@ fn EvalValue::convert(
         _ => self.real(span)
       }
       match w {
-        None | Some(64) => Real(n)
+        None | Some(64) => Real(n, w)
         Some(32) => {
           let rounded = Float::from_double(n).to_double()
           guard rounded.is_finite() else {
             raise span.build_error("constant exceeds float[32] range")
           }
-          Real(rounded)
+          Real(rounded, w)
         }
         _ => raise span.build_error("unsupported floating-point precision")
       }
@@ -135,7 +151,7 @@ fn EvalValue::to_integer(
 ) -> Int32 raise @builder.BuildError {
   match self {
     Integer(n, _) => n
-    Real(x) if explicit => {
+    Real(x, _) if explicit => {
       let n = @math.trunc(x)
       guard n >= -2147483648.0 && n <= 2147483647.0 else {
         raise span.build_error("integer outside supported range")
@@ -143,8 +159,7 @@ fn EvalValue::to_integer(
       n.to_int()
     }
     Boolean(b) if explicit => if b { 1 } else { 0 }
-    Bits(n, w) if explicit && @semantic.Type::Bit(Some(w)).can_cast_to(target) =>
-      bits_to_integer(n, w, target, span)
+    Bits(n, w) if explicit => bits_to_integer(n, w.unwrap_or(1), target, span)
     _ => raise span.build_error("expected a compatible integer value")
   }
 }
@@ -156,10 +171,14 @@ fn EvalValue::compare_values(
   op : Spanned[BinaryOp],
 ) -> EvalValue raise @builder.BuildError {
   let order = match (self, other) {
-    (Boolean(a), Boolean(b)) if op.value is (Equal | NotEqual) => a.compare(b)
-    (Bits(a, w), Bits(b, v)) if w == v => a.compare(b)
+    (Boolean(a), Boolean(b)) => a.compare(b)
+    (Bits(a, _), Bits(b, _)) => a.compare(b)
+    (Bits(a, _), Integer(n, _)) => a.compare_int(n)
+    (Integer(n, _), Bits(b, _)) => -b.compare_int(n)
+    (Boolean(a), Bits(b, _)) => -b.compare_int(if a { 1 } else { 0 })
+    (Bits(a, _), Boolean(b)) => a.compare_int(if b { 1 } else { 0 })
     (Duration(a), Duration(b)) => a.compare_time(b, op.span.source_range())
-    (Integer(_, _) | Real(_), Integer(_, _) | Real(_)) =>
+    (Integer(_, _) | Real(_, _), Integer(_, _) | Real(_, _)) =>
       self.real(op.span).compare(other.real(op.span))
     _ => raise op.span.build_error("incompatible operands for comparison")
   }
@@ -182,7 +201,7 @@ fn EvalValue::bit_pattern(
   span : Span,
 ) -> (@bigint.BigInt, Int32) raise @builder.BuildError {
   match self {
-    Bits(n, w) => (n, w)
+    Bits(n, w) => (n, w.unwrap_or(1))
     Integer(n, ty) => {
       let width = match ty {
         Int(w) | UInt(w) => w.unwrap_or(32)
@@ -220,12 +239,7 @@ fn EvalValue::bitwise(
       }
     }
     _ => {
-      let (b, v) = other.bit_pattern(span)
-      guard w == v && (self is Bits(_, _)) == (other is Bits(_, _)) else {
-        raise span.build_error(
-          "bitwise operands must have matching types and widths",
-        )
-      }
+      let (b, _) = other.bit_pattern(span)
       match op {
         BitAnd => a & b
         BitOr => a | b
@@ -244,7 +258,10 @@ fn EvalValue::with_bits(
   width : Int32,
   span : Span,
 ) -> EvalValue raise @builder.BuildError {
-  guard self is Integer(_, ty) else { return Bits(value, width) }
+  if self is Bits(_, size) {
+    return Bits(value, size)
+  }
+  let ty = self.ty()
   Integer(bits_to_integer(value, width, ty, span), ty)
 }
 
@@ -272,6 +289,7 @@ fn EvalValue::unary(
   self : EvalValue,
   op : Spanned[UnaryOp],
 ) -> EvalValue raise @builder.BuildError {
+  let ty = unary_type(op, self.ty())
   match op.value {
     LogicalNot => Boolean(!self.truth(op.span))
     BitNot => {
@@ -280,10 +298,10 @@ fn EvalValue::unary(
     }
     Neg => {
       let expr = self.numeric(op.span).negative(op.span.source_range())
-      if self is Symbolic(_) {
-        Symbolic(expr)
+      if self is Symbolic(_, _) {
+        Symbolic(expr, ty)
       } else {
-        EvalValue::fold(expr)
+        EvalValue::fold(expr, ty, op.span)
       }
     }
   }
@@ -295,6 +313,7 @@ fn EvalValue::binary(
   op : Spanned[BinaryOp],
   other : EvalValue,
 ) -> EvalValue raise @builder.BuildError {
+  let ty = binary_type(op, self.ty(), other.ty())
   match op.value {
     Equal | NotEqual | Less | LessEqual | Greater | GreaterEqual =>
       self.compare_values(other, op)
@@ -308,10 +327,10 @@ fn EvalValue::binary(
           other.numeric(op.span),
           op.span.source_range(),
         )
-      if self is Symbolic(_) || other is Symbolic(_) {
-        Symbolic(expr)
+      if self is Symbolic(_, _) || other is Symbolic(_, _) {
+        Symbolic(expr, ty)
       } else {
-        EvalValue::fold(expr)
+        EvalValue::fold(expr, ty, op.span)
       }
     }
   }

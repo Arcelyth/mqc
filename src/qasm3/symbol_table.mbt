@@ -6,8 +6,9 @@ priv struct SymbolId(Int32)
 priv enum Symbol {
   Decl(Binding)
   Const(EvalValue)
+  Input(EvalValue)
   Formal(@builder.GateFormal)
-  Index(() -> Int32)
+  Index(() -> Int32, @semantic.Type)
 }
 
 ///|
