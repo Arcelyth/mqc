@@ -11,6 +11,8 @@ pub fn arithmetic_type(@builder.ArithmeticOp, Type, Type) -> Type?
 
 pub fn call_type(StringView, Array[Type], @builder.SourceRange) -> Type raise @builder.BuildError
 
+pub fn check_array_argument(Type, Type, @builder.SourceRange) -> Unit raise @builder.BuildError
+
 pub fn comparable(Type, Type, equality~ : Bool) -> Bool
 
 pub fn concat_type(Type, Type, @builder.SourceRange) -> Type raise @builder.BuildError
@@ -22,6 +24,21 @@ pub fn index_type(Type, Type, @builder.SourceRange) -> Type raise @builder.Build
 // Errors
 
 // Types and methods
+pub struct ArrayRef {
+  element : Type
+  shape : ReadOnlyArray[Int32]
+  // private fields
+}
+pub fn ArrayRef::at(Self, Int32, Int32) -> Self
+pub fn ArrayRef::copy_from(Self, Self, @builder.SourceRange) -> Unit raise @builder.BuildError
+pub fn ArrayRef::gather(Self, Array[Int32]) -> Self
+pub fn ArrayRef::is_uninitialized(Self) -> Bool
+pub fn ArrayRef::new(Type, ReadOnlyArray[Int32], @builder.Budget, @builder.SourceRange) -> Self raise @builder.BuildError
+pub fn ArrayRef::overlaps(Self, Self) -> Bool
+pub fn ArrayRef::read(Self, @builder.SourceRange) -> EvalValue raise @builder.BuildError
+pub fn ArrayRef::slice(Self, Int32, Int32, Int32, Int32) -> Self
+pub fn ArrayRef::write(Self, EvalValue, @builder.SourceRange) -> Unit raise @builder.BuildError
+
 pub(all) enum EvalValue {
   Integer(Int32, Type)
   Real(Double, Int32?)
@@ -66,6 +83,7 @@ pub(all) enum Type {
   Void
 }
 pub fn Type::can_assign_to(Self, Self) -> Bool
+pub fn Type::can_borrow_as(Self, Self) -> Bool
 pub fn Type::can_cast_to(Self, Self) -> Bool
 pub fn Type::can_promote_to(Self, Self) -> Bool
 pub fn Type::fits_integer(Self, Int32) -> Bool

@@ -192,6 +192,12 @@ pub fn index_type(
   match base {
     Bit(Some(_)) | Int(Some(_)) | UInt(Some(_)) | Angle(Some(_)) => Bit(None)
     Qubit(Some(_)) => Qubit(None)
+    ArrayRef(element, Rank(1), ..) => element
+    ArrayRef(element, Rank(n), mutable~) =>
+      ArrayRef(element, Rank(n - 1), mutable~)
+    ArrayRef(element, Sizes(sizes), ..) if sizes.length() == 1 => element
+    ArrayRef(element, Sizes(sizes), mutable~) =>
+      ArrayRef(element, Sizes(ReadOnlyArray::from_array(sizes[1:])), mutable~)
     ArrayType(element, sizes) if sizes.length() == 1 => element
     ArrayType(element, sizes) if sizes.length() > 1 =>
       ArrayType(element, ReadOnlyArray::from_array(sizes[1:]))
@@ -206,6 +212,9 @@ pub fn call_type(
   span : SourceRange,
 ) -> Type raise BuildError {
   match (name, args) {
+    ("sizeof", [ArrayRef(_, _, ..) | ArrayType(_, _)])
+    | ("sizeof", [ArrayRef(_, _, ..) | ArrayType(_, _), Int(_) | UInt(_)]) =>
+      UInt(None)
     ("rotl" | "rotr", [Bit(_) | UInt(Some(_)) as value, Int(_) | UInt(_)]) =>
       value
     ("popcount", [Bit(_)]) => UInt(None)
@@ -240,5 +249,35 @@ pub fn concat_type(
     (Bit(x), Bit(y)) => Bit(total(x, y))
     (Qubit(x), Qubit(y)) => Qubit(total(x, y))
     _ => raise Invalid(span, "cannot concatenate qubits and classical bits")
+  }
+}
+
+///|
+pub fn Type::can_borrow_as(self : Type, target : Type) -> Bool {
+  guard target is ArrayRef(element, expected, mutable~) else { return false }
+  let shape = match self {
+    ArrayRef(ty, shape, mutable=access) if ty == element && (access || !mutable) =>
+      shape
+    _ => return false
+  }
+  match (shape, expected) {
+    (Sizes(a), Sizes(b)) => a == b
+    (Rank(a), Rank(b)) => a == b
+    (Sizes(a), Rank(n)) | (Rank(n), Sizes(a)) => a.length() == n
+  }
+}
+
+///|
+pub fn check_array_argument(
+  source : Type,
+  target : Type,
+  span : SourceRange,
+) -> Unit raise BuildError {
+  if source is ArrayRef(_, _, mutable=false) &&
+    target is ArrayRef(_, _, mutable=true) {
+    raise Invalid(span, "cannot pass a readonly array as mutable")
+  }
+  guard source.can_borrow_as(target) else {
+    raise Invalid(span, "array element type or dimensions do not match")
   }
 }
