@@ -302,3 +302,65 @@ test "hardware addresses share one wire across scopes and aliases" {
   assert_eq(ops[1].targets().map(q => q.id()), [1U, 0U, 2U])
   assert_true(load_error(source, max_wires=3).message.contains("wire limit"))
 }
+
+///|
+test "nested subroutine calls bind arguments in the caller's scope" {
+  let source =
+    #|include "stdgates.inc";
+    #|const int offset = 1;
+    #|def flip(qubit[2] q, int i) { x q[i + offset]; }
+    #|def run(int offset, qubit[2] q) {
+    #|  flip(q, offset);
+    #|  return;
+    #|  reset q;
+    #|}
+    #|qubit[2] q;
+    #|run(0, q);
+    #|flip(q, -1);
+  let ops = @qasm3.loads(source).instructions().collect()
+  assert_eq(ops.map(op => op.operation().name()), ["x", "x"])
+  assert_eq(ops.map(op => op.targets()[0].id()), [1U, 0U])
+}
+
+///|
+test "subroutine arguments must match the declared signature" {
+  let source = "def f(qubit q, int n) { reset q; } qubit[2] a; "
+  for
+    (call, message) in [
+      ("f(a[0]);", "expected 2 arguments"),
+      ("f(a, 1);", "qubit argument"),
+      ("f(a[0], 1.5);", "incompatible subroutine argument"),
+    ] {
+    assert_true(load_error(source + call).message.contains(message))
+  }
+}
+
+///|
+test "subroutines cannot capture caller locals or call themselves" {
+  let capture =
+    #|def inner() { reset q; }
+    #|def outer(qubit q) { inner(); }
+    #|outer($0);
+  assert_true(load_error(capture).message.contains("unknown wire"))
+  let recursive = "def f() { f(); } f();"
+  assert_true(load_error(recursive).message.contains("unknown subroutine"))
+}
+
+///|
+test "subroutine calls preserve symbolic gate angles and physical targets" {
+  let source =
+    #|include "stdgates.inc";
+    #|input angle theta;
+    #|def rotate(angle a, qubit q) { rx(a) q; }
+    #|rotate(theta, $7);
+  let circuit = @qasm3.loads(source)
+  assert_true(circuit.get_parameter("theta") is Some(_))
+  assert_eq(circuit.physical_qubit(circuit.qids()[0]), Some(7U))
+}
+
+///|
+test "empty subroutine calls still consume the expansion budget" {
+  let source = "def empty() {} def twice() { empty(); empty(); } twice();"
+  let error = load_error(source, max_instructions=2)
+  assert_eq(error.message, "circuit expansion limit exceeded")
+}

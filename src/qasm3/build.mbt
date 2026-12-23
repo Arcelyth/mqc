@@ -181,6 +181,7 @@ fn Builder::global_statement(
       )
     }
     GateDef(def) => b.define_gate(def)
+    Def(def) => b.define_subroutine(def)
     _ => b.statement(stmt)
   }
 }
@@ -238,6 +239,8 @@ fn Builder::statement(
       b.emit(Delay(duration), wires.map(@builder.qubit_id), stmt.span)
     }
     GateCall(call) => b.apply(call)
+    Expression({ value: Call(name, args), .. }) =>
+      b.call_subroutine(name, args.value)
     Scope(_) => b.block(stmt)
     Box(width, body) => {
       let duration = width.map(expr => b.duration(expr))
@@ -512,6 +515,92 @@ fn Builder::gate_body(
     }
   }
   body
+}
+
+///|
+fn Builder::define_subroutine(
+  b : Builder,
+  def : Subroutine,
+) -> Unit raise BuildError {
+  if def.result is Some(result) {
+    raise result.span.build_error("subroutine return values are unsupported")
+  }
+  let names = Map([])
+  let types = def.parameters.map(p => {
+    let name = p.value.name
+    let key = name.value.to_owned()
+    guard !names.contains(key) && @builder.math_constant(name.value) is None else {
+      raise name.span.build_error("'\{key}' is already declared")
+    }
+    names[key] = ()
+    resolve_type(p.value.ty, b.symbols)
+  })
+  for stmt in def.body.value {
+    if stmt.value is Return(Some(_)) {
+      raise stmt.span.build_error("a void subroutine cannot return a value")
+    }
+  }
+  b.symbols.bind(def.name, Routine(def, types, b.symbols.next_id))
+}
+
+///|
+fn Builder::argument(
+  b : Builder,
+  expr : Spanned[Expr],
+  target : @semantic.Type,
+) -> Symbol raise BuildError {
+  if target is Qubit(_) {
+    let wires = b.wire_expr(expr)
+    guard selection_type(wires) == target else {
+      raise expr.span.build_error(
+        "expected a qubit argument of the declared size",
+      )
+    }
+    return Decl(Alias(wires))
+  }
+  let value = eval_expr(b.symbols, expr)
+  guard value.ty().can_assign_to(target) else {
+    raise expr.span.build_error("incompatible subroutine argument type")
+  }
+  match (value, target) {
+    (Symbolic(_, _), Float(_) | Angle(_)) | (Real(_, _), Angle(_)) =>
+      Input(Symbolic(value.numeric(expr.span), target))
+    _ => Input(value.convert(target, expr.span))
+  }
+}
+
+///|
+fn Builder::call_subroutine(
+  b : Builder,
+  name : Spanned[StringView],
+  args : Array[Spanned[Expr]],
+) -> Unit raise BuildError {
+  let key = name.value.to_owned()
+  guard b.symbols.resolve(key) is Some(Routine(def, types, limit)) else {
+    raise name.span.build_error("unknown subroutine '\{key}'")
+  }
+  guard args.length() == types.length() else {
+    raise name.span.build_error(
+      "expected \{types.length()} arguments for '\{key}'",
+    )
+  }
+  guard b.symbols.scope.call_depth() < 128 else {
+    raise name.span.build_error("subroutine calls are too deeply nested")
+  }
+  b.budget.reserve(1, name.span.source_range())
+  // Evaluate every argument before any parameter can hide a caller's name.
+  let values = args.mapi((i, expr) => b.argument(expr, types[i]))
+  b.symbols.enter(Call(limit))
+  defer b.symbols.leave()
+  for i, p in def.parameters {
+    b.symbols.bind(p.value.name, values[i])
+  }
+  for stmt in def.body.value {
+    if stmt.value is Return(None) {
+      break
+    }
+    b.statement(stmt)
+  }
 }
 
 ///|
@@ -1002,28 +1091,33 @@ fn wire_ref(expr : Spanned[Expr]) -> LValue raise BuildError {
 }
 
 ///|
+fn Builder::wire_expr(
+  b : Builder,
+  expr : Spanned[Expr],
+) -> Selection raise BuildError {
+  match expr.value {
+    Group(inner) => b.wire_expr(inner)
+    HardwareQubit(text) =>
+      b.operand({ value: Hardware(text), span: expr.span, })
+    _ => b.resolve_wires(wire_ref(expr))
+  }
+}
+
+///|
 fn Builder::resolve_alias(
   b : Builder,
   name : Spanned[StringView],
   parts : Array[Spanned[Expr]],
 ) -> Selection raise BuildError {
   guard !parts.is_empty() else { raise name.span.build_error("empty alias") }
-  fn resolve(part : Spanned[Expr]) -> Selection raise BuildError {
-    match part.value {
-      Group(inner) => resolve(inner)
-      HardwareQubit(text) =>
-        b.operand({ value: Hardware(text), span: part.span, })
-      _ => b.resolve_wires(wire_ref(part))
-    }
-  }
   if parts is [part] {
-    return resolve(part)
+    return b.wire_expr(part)
   }
   let mut ty : @semantic.Type? = None
   let seen = Map([])
   let items = []
   for part in parts {
-    let selected = resolve(part)
+    let selected = b.wire_expr(part)
     let current = selection_type(selected)
     ty = Some(
       if ty is Some(prev) {

@@ -7,6 +7,7 @@ priv enum Symbol {
   Decl(Binding)
   Const(EvalValue)
   Input(EvalValue)
+  Routine(Subroutine, Array[@semantic.Type], Int32)
   Formal(@builder.GateFormal)
   Index(() -> Int32, @semantic.Type)
 }
@@ -17,6 +18,7 @@ priv enum ScopeKind {
   Block
   Loop
   Definition
+  Call(Int32)
 }
 
 ///|
@@ -87,19 +89,41 @@ fn SymbolTable::bind(
 
 ///|
 fn SymbolTable::resolve(self : SymbolTable, name : String) -> Symbol? {
-  let mut definition = false
+  let mut before = None
   for scope = self.scope {
-    if scope.names.get(name) is Some(id) {
-      let symbol = self.entries[id]
-      if definition && !(symbol is (Const(_) | Decl(Gate(_)))) {
+    // Definitions only see globals declared before them. Skip caller locals.
+    if before is Some(limit) {
+      guard scope.kind is Global else { continue scope.parent.unwrap() }
+      guard scope.names.get(name) is Some(id) && id.0 < limit else {
         return None
       }
-      return Some(symbol)
+      let symbol = self.entries[id]
+      return match symbol {
+        Const(_) | Decl(Gate(_)) | Routine(_, _, _) => Some(symbol)
+        _ => None
+      }
     }
-    if scope.kind is Definition {
-      definition = true
+    if scope.names.get(name) is Some(id) {
+      return Some(self.entries[id])
     }
-    guard scope.parent is Some(parent) else { return None }
+    match scope.kind {
+      Call(limit) => before = Some(limit)
+      Definition => before = Some(self.next_id)
+      Global => return None
+      Block | Loop => ()
+    }
+    continue scope.parent.unwrap()
+  }
+}
+
+///|
+fn Scope::call_depth(self : Scope) -> Int32 {
+  let mut depth = 0
+  for scope = self {
+    if scope.kind is Call(_) {
+      depth += 1
+    }
+    guard scope.parent is Some(parent) else { return depth }
     continue parent
   }
 }
@@ -110,7 +134,7 @@ fn Scope::in_loop(self : Scope) -> Bool {
     match scope.kind {
       Loop => return true
       Block => continue scope.parent.unwrap()
-      Global | Definition => return false
+      Global | Definition | Call(_) => return false
     }
   }
 }
