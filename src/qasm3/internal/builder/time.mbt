@@ -123,3 +123,16 @@ fn TimeValue::scale(
     }
   }
 }
+
+///|
+pub fn TimeValue::compare_time(
+  self : TimeValue,
+  other : TimeValue,
+  span : SourceRange,
+) -> Int32 raise BuildError {
+  match self.combine(Sub, other, span) {
+    Time(Ticks(n), _) => n.compare(0N)
+    Time(Physical(n, _), _) => n.compare(0.0)
+    _ => raise Invalid(span, "expected a duration difference")
+  }
+}

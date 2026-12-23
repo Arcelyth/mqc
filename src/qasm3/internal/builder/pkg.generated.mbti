@@ -19,10 +19,6 @@ pub fn distinct(Array[Int32], SourceRange) -> Unit raise BuildError
 
 pub fn duration_literal(StringView, SourceRange) -> TimeValue raise BuildError
 
-pub fn float_literal(StringView, SourceRange) -> NumberValue raise BuildError
-
-pub fn integer_literal(StringView, SourceRange, negative? : Bool) -> NumberValue raise BuildError
-
 pub fn math_constant(StringView) -> Double?
 
 pub fn math_function(StringView) -> ((Double) -> Double)?
@@ -149,6 +145,7 @@ pub(all) struct SourceRange {
 }
 
 type TimeValue
+pub fn TimeValue::compare_time(Self, Self, SourceRange) -> Int32 raise BuildError
 pub fn TimeValue::duration(Self, SourceRange) -> @circuit.Duration raise BuildError
 
 #derive(Eq)

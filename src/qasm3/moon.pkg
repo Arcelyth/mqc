@@ -6,6 +6,7 @@ import {
   "Arcelyth/mqc/qasm3/internal/builder",
   "Arcelyth/mqc/qasm3/internal/semantic",
   "moonbitlang/core/debug",
+  "moonbitlang/core/bigint",
   "moonbitlang/core/math",
   "moonbitlang/core/string",
   "moonbitlang/core/immut/hashmap",

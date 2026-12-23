@@ -7,7 +7,6 @@ using @builder {
   type BuildError,
   type GateStep,
   type Modifiers,
-  type NumericExpr,
   type ResolvedCall,
   type Selection,
   type WireKind,
@@ -169,7 +168,7 @@ fn Builder::global_statement(
       }
     }
     Input(ty, name) => {
-      guard b.resolve_type(ty) is (Float(_) | Angle(_)) else {
+      guard resolve_type(ty, b.symbols) is (Float(_) | Angle(_)) else {
         raise ty.span.build_error("expected a float or angle input")
       }
       let param = @circuit.Parameter::new(name.value.to_owned())
@@ -189,10 +188,18 @@ fn Builder::statement(
   stmt : Spanned[Stmt],
 ) -> Unit raise BuildError {
   match stmt.value {
-    ClassicalDecl(ty, name, init) if ty.value is Duration =>
-      b.symbols.bind(name, Decl(b.constant_binding(ty, init)))
-    Constant(ty, name, init) =>
-      b.symbols.bind(name, Const(b.constant_binding(ty, Some(init))))
+    ClassicalDecl(ty, name, init) if ty.value is Duration => {
+      guard init is Some(value) &&
+        eval_initializer(b.symbols, value) is Duration(t) else {
+        raise ty.span.build_error("expected a duration initializer")
+      }
+      b.symbols.bind(name, Decl(Duration(t)))
+    }
+    Constant(ty, name, init) => {
+      let target = resolve_type(ty, b.symbols)
+      let value = eval_initializer(b.symbols, init, constant=true)
+      b.symbols.bind(name, Const(value.convert(target, init.span)))
+    }
     Alias(name, parts) =>
       b.symbols.bind(name, Decl(Alias(b.resolve_alias(name, parts))))
     Assignment(target, op, value) => {
@@ -256,18 +263,10 @@ fn Builder::duration(
   b : Builder,
   expr : Spanned[Expr],
 ) -> @circuit.Duration raise BuildError {
-  guard b.numeric_expr(expr, 0) is Time(value, _) else {
+  guard eval_expr(b.symbols, expr) is Duration(value) else {
     raise expr.span.build_error("expected a duration")
   }
   value.duration(expr.span.source_range())
-}
-
-///|
-fn Builder::resolve_type(
-  b : Builder,
-  ty : Spanned[Type],
-) -> @semantic.Type raise BuildError {
-  resolve_type(ty, expr => b.integer(expr, constant=true))
 }
 
 ///|
@@ -276,7 +275,7 @@ fn Builder::register(
   ty : Spanned[Type],
   name : Spanned[StringView],
 ) -> Selection raise BuildError {
-  let (kind, width) : (WireKind, Int32?) = match b.resolve_type(ty) {
+  let (kind, width) : (WireKind, Int32?) = match resolve_type(ty, b.symbols) {
     Qubit(w) => (Quantum, w)
     Bit(w) => (Classical, w)
     _ => raise ty.span.build_error("expected a qubit or bit declaration")
@@ -378,152 +377,6 @@ fn Builder::emit(
 }
 
 ///|
-fn Builder::integer(
-  b : Builder,
-  expr : Spanned[Expr],
-  constant~ : Bool = false,
-) -> Int32 raise BuildError {
-  let n = b.numeric_expr(expr, 0, constant~).eval([])
-  guard n.integer && n.value is Constant(value) else {
-    raise expr.span.build_error("expected a constant integer")
-  }
-  value.to_int()
-}
-
-///|
-#inline
-fn arithmetic_op(
-  op : Spanned[BinaryOp],
-) -> @builder.ArithmeticOp raise BuildError {
-  match op.value {
-    Add => Add
-    Sub => Sub
-    Mul => Mul
-    Div => Div
-    Mod => Mod
-    Pow => Pow
-    _ => raise op.span.build_error("unsupported arithmetic operator")
-  }
-}
-
-///|
-fn Builder::numeric_expr(
-  b : Builder,
-  expr : Spanned[Expr],
-  depth : Int32,
-  constant~ : Bool = false,
-) -> NumericExpr raise BuildError {
-  guard depth < 256 else {
-    raise expr.span.build_error("numeric expression is too deeply nested")
-  }
-  match expr.value {
-    Literal(Timing(text)) => {
-      let span = expr.span.source_range()
-      Time(@builder.duration_literal(text, span), span)
-    }
-    Literal(Integer(text)) =>
-      Fixed(@builder.integer_literal(text, expr.span.source_range()))
-    Literal(Float(text)) =>
-      Fixed(@builder.float_literal(text, expr.span.source_range()))
-    Identifier(name) => {
-      let key = name.to_owned()
-      if @builder.math_constant(name) is Some(value) {
-        return Fixed({
-          value: @circuit.ParamExpr::constant(value),
-          integer: false,
-        })
-      }
-      match b.symbols.resolve(key) {
-        Some(Formal(Angle(i))) => Parameter(i, expr.span.source_range())
-        Some(Formal(Qubit(_))) =>
-          raise expr.span.build_error("qubit used as a numeric parameter")
-        Some(Const(Constant(n))) | Some(Decl(Constant(n))) => Fixed(n)
-        Some(Const(Duration(value))) | Some(Decl(Duration(value))) =>
-          Time(value, expr.span.source_range())
-        Some(Index(_)) if constant =>
-          raise expr.span.build_error(
-            "loop variable '\{key}' is not a constant",
-          )
-        Some(Index(index)) =>
-          Fixed({
-            value: @circuit.ParamExpr::constant(index().to_double()),
-            integer: true,
-          })
-        _ => raise expr.span.build_error("unknown numeric parameter '\{key}'")
-      }
-    }
-    Call(name, args) => {
-      guard @builder.math_function(name.value) is Some(f) && args.value is [arg] else {
-        raise expr.span.build_error(
-          "expected a supported one-argument math function",
-        )
-      }
-      Function(
-        expr.span.source_range(),
-        f,
-        b.numeric_expr(arg, depth + 1, constant~),
-      )
-    }
-    Group(e) => b.numeric_expr(e, depth + 1, constant~)
-    Unary({ value: Neg, .. }, { value: Literal(Integer(text)), .. }) =>
-      Fixed(
-        @builder.integer_literal(text, expr.span.source_range(), negative=true),
-      )
-    Unary({ value: Neg, .. }, e) =>
-      b.numeric_expr(e, depth + 1, constant~).negative(expr.span.source_range())
-    Binary(op, left, right) => {
-      let operator = arithmetic_op(op)
-      let a = b.numeric_expr(left, depth + 1, constant~)
-      let z = b.numeric_expr(right, depth + 1, constant~)
-      a.binary(operator, z, op.span.source_range())
-    }
-    _ => raise expr.span.build_error("unsupported numeric expression")
-  }
-}
-
-///|
-fn Builder::constant_binding(
-  b : Builder,
-  ty : Spanned[Type],
-  initializer : Spanned[Initializer]?,
-) -> Binding raise BuildError {
-  guard initializer is Some(init) &&
-    init.value is Value({ value: Expression(expr), .. }) else {
-    raise ty.span.build_error("expected a constant initializer")
-  }
-  let target = b.resolve_type(ty)
-  let value = b.numeric_expr(expr, 0)
-  if target is Duration {
-    guard value is Time(t, _) else {
-      raise expr.span.build_error("expected a duration")
-    }
-    return Duration(t)
-  }
-  let n = value.eval([])
-  guard n.value is Constant(number) else {
-    raise init.span.build_error("expected a constant value")
-  }
-  let value = match target {
-    Int(_) | UInt(_) if n.integer => {
-      guard target.fits_integer(number.to_int()) else {
-        raise expr.span.build_error("constant does not fit its integer type")
-      }
-      n
-    }
-    Float(None) | Float(Some(64)) => { ..n, integer: false, }
-    Float(Some(32)) => {
-      let rounded = Float::from_double(number).to_double()
-      guard rounded.is_finite() else {
-        raise expr.span.build_error("constant exceeds float[32] range")
-      }
-      { value: @circuit.ParamExpr::constant(rounded), integer: false, }
-    }
-    _ => raise ty.span.build_error("unsupported constant type or initializer")
-  }
-  Constant(value)
-}
-
-///|
 fn Builder::modifiers(
   b : Builder,
   call : GateApplication,
@@ -535,7 +388,7 @@ fn Builder::modifiers(
     match m.value {
       Inverse => inverse = !inverse
       Control(n) | NegativeControl(n) => {
-        let width = n.map(e => b.integer(e)).unwrap_or(1)
+        let width = n.map(e => eval_integer(b.symbols, e)).unwrap_or(1)
         guard width > 0 && width <= call.operands.length() - controls.length() else {
           raise m.span.build_error("invalid number of control operands")
         }
@@ -545,7 +398,7 @@ fn Builder::modifiers(
         }
       }
       Power(expr) => {
-        let n = b.integer(expr)
+        let n = eval_integer(b.symbols, expr)
         let count = n.to_int64().abs() * repetitions.to_int64()
         guard count <= 2147483647L else {
           raise m.span.build_error("gate power is too large")
@@ -588,7 +441,7 @@ fn Builder::resolve_call(
   {
     name,
     gate,
-    arguments: args.map(e => b.numeric_expr(e, 0)),
+    arguments: args.map(e => eval_expr(b.symbols, e).numeric(e.span)),
     modifiers,
     span: call.name.span.source_range(),
   }
@@ -749,46 +602,84 @@ fn phase_sum(terms : ArrayView[@circuit.ParamExpr]) -> @circuit.ParamExpr {
 }
 
 ///|
+priv enum Predicate {
+  // Can be evaluated during compilation.
+  Known(Bool)
+  // Depends on runtime measurement results
+  Dynamic(&@circuit.Condition)
+}
+
+///|
+fn Builder::is_wire(b : Builder, expr : Spanned[Expr]) -> Bool {
+  for e = expr {
+    match e.value {
+      Group(inner) | Index(inner, _) => continue inner
+      Identifier(name) =>
+        return b.symbols.resolve(name.to_owned())
+          is Some(Decl(Wires(_) | Alias(_)))
+      _ => return false
+    }
+  }
+}
+
+///|
 fn Builder::predicate(
   b : Builder,
   expr : Spanned[Expr],
   depth : Int32,
-) -> &@circuit.Condition raise BuildError {
+) -> Predicate raise BuildError {
   guard depth < 256 else {
     raise expr.span.build_error("condition is too deeply nested")
   }
-
   match expr.value {
     Group(inner) => b.predicate(inner, depth + 1)
     Unary({ value: LogicalNot, .. }, x) =>
-      @circuit.MeasurementCondition::Not(b.predicate(x, depth + 1))
-    Binary({ value: LogicalAnd, .. }, l, r) =>
-      @circuit.MeasurementCondition::And(
-        b.predicate(l, depth + 1),
-        b.predicate(r, depth + 1),
-      )
-    Binary({ value: LogicalOr, .. }, l, r) =>
-      @circuit.MeasurementCondition::Or(
-        b.predicate(l, depth + 1),
-        b.predicate(r, depth + 1),
-      )
-    Binary(op, l, r) if op.value is (Equal | NotEqual) => {
+      match b.predicate(x, depth + 1) {
+        Known(value) => Known(!value)
+        Dynamic(predicate) =>
+          Dynamic(@circuit.MeasurementCondition::Not(predicate))
+      }
+    Binary(op, l, r) if op.value is (LogicalAnd | LogicalOr) => {
+      let is_and = op.value is LogicalAnd
+      let left = b.predicate(l, depth + 1)
+      if left is Known(value) && value != is_and {
+        return left
+      }
+      let right = b.predicate(r, depth + 1)
+      match (left, right) {
+        (Known(_), _) => right
+        (_, Known(value)) => if value == is_and { left } else { right }
+        (Dynamic(a), Dynamic(z)) =>
+          if is_and {
+            Dynamic(@circuit.MeasurementCondition::And(a, z))
+          } else {
+            Dynamic(@circuit.MeasurementCondition::Or(a, z))
+          }
+      }
+    }
+    Binary(op, l, r) if op.value is (Equal | NotEqual) && b.is_wire(l) => {
       let bits = b.select(wire_ref(l), Classical)
-      let value = b.integer(r)
+      let value = match eval_expr(b.symbols, r) {
+        Boolean(v) => if v { 1 } else { 0 }
+        Bits(n, w) if w == bits.width() && n.bit_length() <= 31 => n.to_int()
+        v => v.integer(r.span)
+      }
       guard value >= 0 else {
         raise r.span.build_error("expected a nonnegative bit value")
       }
-      let condition : &@circuit.Condition = BitTest::{
-        bits,
-        expected: Some(value),
-      }
+      let condition = BitTest::{ bits, expected: Some(value), }
       if op.value is Equal {
-        condition
+        Dynamic(condition)
       } else {
-        @circuit.MeasurementCondition::Not(condition)
+        Dynamic(@circuit.MeasurementCondition::Not(condition))
       }
     }
-    _ => BitTest::{ bits: b.select(wire_ref(expr), Classical), expected: None, }
+    _ if b.is_wire(expr) =>
+      Dynamic(BitTest::{
+        bits: b.select(wire_ref(expr), Classical),
+        expected: None,
+      })
+    _ => Known(eval_expr(b.symbols, expr).truth(expr.span))
   }
 }
 
@@ -833,30 +724,17 @@ fn Builder::branch(
   yes : Spanned[Stmt],
   no : Spanned[Stmt]?,
 ) -> Unit raise BuildError {
-  // Integer loop indices are known when each iteration is built.
-  if cond.value is Binary(op, left, right) &&
-    left.value is Identifier(name) &&
-    b.symbols.resolve(name.to_owned()) is Some(Index(_)) {
-    let a = b.integer(left)
-    let z = b.integer(right)
-    let take = match op.value {
-      Equal => a == z
-      NotEqual => a != z
-      Less => a < z
-      Greater => a > z
-      LessEqual => a <= z
-      GreaterEqual => a >= z
-      _ => raise op.span.build_error("expected an integer comparison")
+  let condition = match b.predicate(cond, 0) {
+    Known(true) => return b.block(yes)
+    Known(false) => {
+      if no is Some(other) {
+        b.block(other)
+      }
+      return
     }
-    if take {
-      b.block(yes)
-    } else if no is Some(other) {
-      b.block(other)
-    }
-    return
+    Dynamic(predicate) => predicate
   }
   b.budget.reserve(1, cond.span.source_range())
-  let condition = b.predicate(cond, 0)
   let on_true = b.block_body(Some(yes))
   let on_false = b.block_body(no)
   b.append_block(cond.span, c => c.if_else(condition, on_true, on_false))
@@ -869,8 +747,8 @@ fn Builder::switch_target(
 ) -> @circuit.IntExpr raise BuildError {
   match expr.value {
     Group(inner) => b.switch_target(inner)
-    Cast(ty, arg) => {
-      let target = b.resolve_type(ty)
+    Cast(ty, arg) if b.is_wire(arg) => {
+      let target = resolve_type(ty, b.symbols)
       guard target is (Int(size) | UInt(size)) else {
         raise ty.span.build_error("expected an integer switch target")
       }
@@ -888,7 +766,7 @@ fn Builder::switch_target(
       })
       Bits(inputs, signed~)
     }
-    _ => Constant(b.integer(expr))
+    _ => Constant(eval_integer(b.symbols, expr))
   }
 }
 
@@ -908,7 +786,7 @@ fn Builder::switch(
     }
     match arm.value {
       Case(values, body) => {
-        let labels = values.map(v => b.integer(v, constant=true))
+        let labels = values.map(v => eval_integer(b.symbols, v, constant=true))
         cases.push((labels, b.scope_body(body)))
       }
       Default(body) => default = Some(b.scope_body(body))
@@ -927,7 +805,12 @@ fn Builder::while_loop(
   body : Spanned[Stmt],
 ) -> Unit raise BuildError {
   b.budget.reserve(1, cond.span.source_range())
-  let condition = b.predicate(cond, 0)
+  let condition = match b.predicate(cond, 0) {
+    Known(false) => return
+    Known(true) =>
+      raise cond.span.build_error("constant true while loops are unsupported")
+    Dynamic(predicate) => predicate
+  }
   let circuit = b.block_body(Some(body), kind=Loop)
   b.append_block(cond.span, c => {
     c.while_loop(condition, circuit, max_iterations=MAX_ITERATIONS)
@@ -944,7 +827,7 @@ fn Builder::loop_values(
 ) -> (Int32, (Int32) -> Int32) raise BuildError {
   match domain.value {
     Set(items) => {
-      let values = items.map(e => b.integer(e))
+      let values = items.map(e => eval_integer(b.symbols, e))
       guard values.iter().all(n => ty.fits_integer(n)) else {
         raise domain.span.build_error(
           "value does not fit the loop variable type",
@@ -956,10 +839,10 @@ fn Builder::loop_values(
       guard bounds.value.start is Some(a) && bounds.value.stop is Some(z) else {
         raise bounds.span.build_error("expected both loop bounds")
       }
-      let start = b.integer(a).to_int64()
-      let stop = b.integer(z).to_int64()
+      let start = eval_integer(b.symbols, a).to_int64()
+      let stop = eval_integer(b.symbols, z).to_int64()
       let step = bounds.value.step
-        .map(e => b.integer(e))
+        .map(e => eval_integer(b.symbols, e))
         .unwrap_or(1)
         .to_int64()
       guard step != 0 else { raise bounds.span.build_error("zero loop step") }
@@ -995,7 +878,7 @@ fn Builder::for_loop(
   domain : Spanned[Iteration],
   body : Spanned[Stmt],
 ) -> Unit raise BuildError {
-  let index_type = b.resolve_type(ty)
+  let index_type = resolve_type(ty, b.symbols)
   guard index_type is (Int(_) | UInt(_)) else {
     raise ty.span.build_error("expected int or uint loop variable")
   }
@@ -1233,7 +1116,7 @@ fn Builder::slice(
   }
   let n = source.width()
   fn index(e : Spanned[Expr]) -> Int32 raise BuildError {
-    let i = b.integer(e)
+    let i = eval_integer(b.symbols, e)
     guard i >= -n && i < n else {
       raise e.span.build_error("wire index out of bounds")
     }
@@ -1265,7 +1148,7 @@ fn Builder::slice(
       )
     }
     Items([Range({ value: bounds, .. })]) => {
-      let step = bounds.step.map(e => b.integer(e)).unwrap_or(1)
+      let step = bounds.step.map(e => eval_integer(b.symbols, e)).unwrap_or(1)
       guard step != 0 else { raise idx.span.build_error("zero slice step") }
       let start = bounds.start
         .map(index)

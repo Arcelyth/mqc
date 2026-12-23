@@ -5,7 +5,7 @@ priv struct SymbolId(Int32)
 ///|
 priv enum Symbol {
   Decl(Binding)
-  Const(Binding)
+  Const(EvalValue)
   Formal(@builder.GateFormal)
   Index(() -> Int32)
 }

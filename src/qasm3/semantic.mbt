@@ -1,10 +1,10 @@
 ///|
 fn resolve_type(
   ty : Spanned[Type],
-  integer : (Spanned[Expr]) -> Int32 raise @builder.BuildError,
+  symbols : SymbolTable,
 ) -> @semantic.Type raise @builder.BuildError {
   fn size(expr : Spanned[Expr]) -> Int32 raise @builder.BuildError {
-    let n = integer(expr)
+    let n = eval_integer(symbols, expr, constant=true)
     guard n > 0 else {
       raise expr.span.build_error("type width or dimension must be positive")
     }
@@ -29,7 +29,7 @@ fn resolve_type(
       | ArrayReference(_, _, _))) else {
       raise base.span.build_error("invalid classical array element type")
     }
-    resolve_type(base, integer)
+    resolve_type(base, symbols)
   }
 
   match ty.value {

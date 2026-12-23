@@ -636,9 +636,9 @@ fn Parser::expr(p : Parser, min_bp : Int32) -> Spanned[Expr] raise ParseError {
       p.need(RPAREN)
       Group(e)
     }
-    Identifier => {
+    Identifier | POW => {
       let name = p.take()
-      if p.peek() == LPAREN {
+      if k == POW || p.peek() == LPAREN {
         Call(name, p.arguments())
       } else {
         Identifier(name.value)
