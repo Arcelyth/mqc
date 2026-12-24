@@ -53,51 +53,120 @@ pub fn ArrayRef::new(
 }
 
 ///|
-/// Selects a single index along an axis, removing that dimension.
-///
-/// The selected index is translated into a physical offset and added
-/// to the view's base offset. The corresponding shape and axis entries
-/// are then removed.
-pub fn ArrayRef::at(self : ArrayRef, axis : Int32, index : Int32) -> ArrayRef {
-  let shape = self.shape.iter().collect()
-  let axes = self.axes.copy()
-  let offset = self.offset + axes[axis].offset(index)
-  ignore(shape.remove(axis))
-  ignore(axes.remove(axis))
-  { ..self, offset, axes, shape: ReadOnlyArray::from_array(shape), }
+/// Both wire and array indices count backwards from the end when negative.
+pub fn normalized_index(
+  value : Int32,
+  size : Int32,
+  span : SourceRange,
+) -> Int32 raise BuildError {
+  guard value >= -size && value < size else {
+    raise Invalid(span, "index out of bounds")
+  }
+  if value < 0 {
+    size + value
+  } else {
+    value
+  }
 }
 
 ///|
-pub fn ArrayRef::slice(
-  self : ArrayRef,
-  axis : Int32,
-  start : Int32,
+pub fn index_set(
+  values : Array[(Int32, SourceRange)],
+  size : Int32,
+  span : SourceRange,
+) -> Array[Int32] raise BuildError {
+  guard !values.is_empty() else { raise Invalid(span, "empty index set") }
+  let seen = Map([])
+  for value in values {
+    let i = normalized_index(value.0, size, value.1)
+    guard !seen.contains(i) else { raise Invalid(value.1, "duplicate index") }
+    seen[i] = ()
+  }
+  seen.keys().collect()
+}
+
+///|
+/// OpenQASM includes both endpoints. A negative step reverses the defaults.
+pub fn slice_range(
+  start : (Int32, SourceRange)?,
+  step : Int32,
+  stop : (Int32, SourceRange)?,
+  size : Int32,
+  span : SourceRange,
+) -> (Int32, Int32) raise BuildError {
+  guard step != 0 else { raise Invalid(span, "zero slice step") }
+  let first = start
+    .map(v => normalized_index(v.0, size, v.1))
+    .unwrap_or(if step > 0 { 0 } else { size - 1 })
+  let last = stop
+    .map(v => normalized_index(v.0, size, v.1))
+    .unwrap_or(if step > 0 { size - 1 } else { 0 })
+  guard (step > 0 && first <= last) || (step < 0 && first >= last) else {
+    raise Invalid(span, "empty slice")
+  }
+  (first, (last - first) / step + 1)
+}
+
+///|
+/// Describes how to select elements along an array axis.
+pub(all) enum Subscript {
+  Single(Int32, SourceRange)
+  Range((Int32, SourceRange)?, Int32, (Int32, SourceRange)?, SourceRange)
+  Set(Array[(Int32, SourceRange)])
+}
+
+///|
+fn Axis::slice(
+  self : Axis,
+  first : Int32,
   step : Int32,
   count : Int32,
-) -> ArrayRef {
-  let shape = self.shape.iter().collect()
-  let axes = self.axes.copy()
-  shape[axis] = count
-  let mut offset = self.offset
-  match axes[axis] {
-    Stride(stride) => {
-      offset += start * stride
-      axes[axis] = Stride(if count == 1 { 0 } else { stride * step })
-    }
-    Gather(items) =>
-      axes[axis] = Gather(Array::makei(count, i => items[start + i * step]))
+) -> (Int32, Axis) {
+  match self {
+    Stride(stride) =>
+      (first * stride, Stride(if count == 1 { 0 } else { stride * step }))
+    Gather(indices) =>
+      (0, Gather(Array::makei(count, i => indices[first + i * step])))
   }
-  { ..self, offset, axes, shape: ReadOnlyArray::from_array(shape), }
 }
 
 ///|
-/// Creates a gather view along the first axis using an explicit index list.
-pub fn ArrayRef::gather(self : ArrayRef, indices : Array[Int32]) -> ArrayRef {
-  let shape = self.shape.iter().collect()
-  let axes = self.axes.copy()
-  shape[0] = indices.length()
-  axes[0] = Gather(indices.map(i => self.axes[0].offset(i)))
-  { ..self, axes, shape: ReadOnlyArray::from_array(shape), }
+/// Select elements along one or more axes using the provided subscripts.
+pub fn ArrayRef::select(
+  self : ArrayRef,
+  items : ArrayView[Subscript],
+  span : SourceRange,
+) -> ArrayRef raise BuildError {
+  guard items.length() <= self.shape.length() else {
+    raise Invalid(span, "too many indices")
+  }
+  let shape = []
+  let axes = []
+  let mut offset = self.offset
+  for axis, item in items {
+    let size = self.shape[axis]
+    let source = self.axes[axis]
+    match item {
+      Single(i, at) => offset += source.offset(normalized_index(i, size, at))
+      Set(values) => {
+        let indices = index_set(values, size, span)
+        shape.push(indices.length())
+        axes.push(Gather(indices.map(i => source.offset(i))))
+      }
+      Range(start, step, stop, at) => {
+        let (first, count) = slice_range(start, step, stop, size, at)
+        shape.push(count)
+        let (shift, axis) = source.slice(first, step, count)
+        offset += shift
+        axes.push(axis)
+      }
+    }
+  }
+  for i in items.length()..<self.shape.length() {
+    shape.push(self.shape[i])
+    axes.push(self.axes[i])
+  }
+  { ..self, offset, axes, shape: ReadOnlyArray::from_array(shape), }
 }
 
 ///|

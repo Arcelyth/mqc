@@ -19,7 +19,13 @@ pub fn concat_type(Type, Type, @builder.SourceRange) -> Type raise @builder.Buil
 
 pub fn eval_builtin(StringView, Array[EvalValue], @builder.SourceRange) -> EvalValue raise @builder.BuildError
 
+pub fn index_set(Array[(Int32, @builder.SourceRange)], Int32, @builder.SourceRange) -> Array[Int32] raise @builder.BuildError
+
 pub fn index_type(Type, Type, @builder.SourceRange) -> Type raise @builder.BuildError
+
+pub fn normalized_index(Int32, Int32, @builder.SourceRange) -> Int32 raise @builder.BuildError
+
+pub fn slice_range((Int32, @builder.SourceRange)?, Int32, (Int32, @builder.SourceRange)?, Int32, @builder.SourceRange) -> (Int32, Int32) raise @builder.BuildError
 
 // Errors
 
@@ -29,14 +35,12 @@ pub struct ArrayRef {
   shape : ReadOnlyArray[Int32]
   // private fields
 }
-pub fn ArrayRef::at(Self, Int32, Int32) -> Self
 pub fn ArrayRef::copy_from(Self, Self, @builder.SourceRange) -> Unit raise @builder.BuildError
-pub fn ArrayRef::gather(Self, Array[Int32]) -> Self
 pub fn ArrayRef::is_uninitialized(Self) -> Bool
 pub fn ArrayRef::new(Type, ReadOnlyArray[Int32], @builder.Budget, @builder.SourceRange) -> Self raise @builder.BuildError
 pub fn ArrayRef::overlaps(Self, Self) -> Bool
 pub fn ArrayRef::read(Self, @builder.SourceRange) -> EvalValue raise @builder.BuildError
-pub fn ArrayRef::slice(Self, Int32, Int32, Int32, Int32) -> Self
+pub fn ArrayRef::select(Self, ArrayView[Subscript], @builder.SourceRange) -> Self raise @builder.BuildError
 pub fn ArrayRef::write(Self, EvalValue, @builder.SourceRange) -> Unit raise @builder.BuildError
 
 pub(all) enum EvalValue {
@@ -64,6 +68,12 @@ pub fn EvalValue::with_bits(Self, @bigint.BigInt, Int32, @builder.SourceRange) -
 pub(all) enum Shape {
   Sizes(ReadOnlyArray[Int32])
   Rank(Int32)
+}
+
+pub(all) enum Subscript {
+  Single(Int32, @builder.SourceRange)
+  Range((Int32, @builder.SourceRange)?, Int32, (Int32, @builder.SourceRange)?, @builder.SourceRange)
+  Set(Array[(Int32, @builder.SourceRange)])
 }
 
 #derive(Eq)
