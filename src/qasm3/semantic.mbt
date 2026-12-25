@@ -17,6 +17,9 @@ fn resolve_type(
     guard !sizes.is_empty() else {
       raise ty.span.build_error("expected at least one array dimension")
     }
+    guard sizes.length() <= 7 else {
+      raise ty.span.build_error("array rank exceeds seven")
+    }
     ReadOnlyArray::from_array(sizes.map(size))
   }
 
@@ -51,18 +54,19 @@ fn resolve_type(
     Stretch => Stretch
     ArrayType(base, sizes) => {
       let elem = element(base)
-      let shape = dimensions(sizes)
-      if elem is Bit(None) && shape.length() == 1 {
-        Bit(Some(shape[0]))
-      } else {
-        ArrayType(elem, shape)
-      }
+      ArrayType(elem, dimensions(sizes))
     }
     ArrayReference(access, base, dims) => {
       let elem = element(base)
       let shape : @semantic.Shape = match dims {
         Sizes(sizes) => Sizes(dimensions(sizes))
-        Rank(rank) => Rank(size(rank))
+        Rank(rank) => {
+          let n = size(rank)
+          guard n <= 7 else {
+            raise rank.span.build_error("array rank exceeds seven")
+          }
+          Rank(n)
+        }
       }
       ArrayRef(elem, shape, mutable=access is Mutable)
     }
@@ -95,6 +99,7 @@ fn expr_type(
         Some(Decl(Wires(r))) =>
           wire_type(r.kind, if r.scalar { None } else { Some(r.size) })
         Some(Decl(Alias(a))) | Some(Formal(Qubit(a))) => selection_type(a)
+        Some(ArrayData(ty, _, _)) => ty
         Some(Index(_, ty)) | Some(Typed(ty)) | Some(Local(ty, _)) => ty
         _ => eval_name(symbols, name, expr.span, false).ty()
       }
@@ -108,8 +113,7 @@ fn expr_type(
       }
       target
     }
-    Index(base, { value: Items([Single(i)]), .. }) =>
-      @semantic.index_type(infer(base), infer(i), i.span.source_range())
+    Index(base, idx) => indexed_type(symbols, infer(base), idx, depth + 1)
     Call(name, args) => {
       let types = args.value.map(infer)
       guard symbols.resolve(name.value.to_owned())
@@ -122,6 +126,14 @@ fn expr_type(
         )
       }
       for i, ty in types {
+        if params[i] is ArrayRef(_, _, ..) {
+          @semantic.check_array_argument(
+            ty,
+            params[i],
+            args.value[i].span.source_range(),
+          )
+          continue
+        }
         guard ty == params[i] || ty.can_assign_to(params[i]) else {
           raise args.value[i].span.build_error(
             "incompatible subroutine argument type",
@@ -303,7 +315,7 @@ fn check_returns(
     let ty = params[i]
     symbols.bind(
       p.value.name,
-      if ty is Qubit(_) {
+      if ty is (Qubit(_) | ArrayRef(_, _, ..)) {
         Typed(ty)
       } else {
         Local(ty, Ref(None))
@@ -490,19 +502,42 @@ fn check_local_statement(
       }
       symbols.bind(name, Local(target, Ref(None)))
     }
+    Expression({ value: Call(name, args), .. }) =>
+      if symbols.resolve(name.value.to_owned())
+        is Some(Routine(_, params, _, _)) {
+        for i, param in params {
+          if param is ArrayRef(_, _, ..) && i < args.value.length() {
+            @semantic.check_array_argument(
+              expr_type(symbols, args.value[i]),
+              param,
+              args.value[i].span.source_range(),
+            )
+          }
+        }
+      }
     Assignment(dest, op, value) => {
-      let (ty, _) = symbols.resolve_local(dest.value.name)
-      let target = if local_index(dest) is Some(i) {
-        @semantic.index_type(ty, expr_type(symbols, i), i.span.source_range())
-      } else {
-        ty
+      let mut target = match symbols.resolve(dest.value.name.value.to_owned()) {
+        Some(Typed(ArrayRef(_, _, mutable=false))) =>
+          raise dest.span.build_error("cannot assign to a readonly array")
+        Some(Typed(ArrayRef(_, _, ..) as ty)) => ty
+        _ => symbols.resolve_local(dest.value.name).0
+      }
+      for idx in dest.value.indices {
+        target = indexed_type(symbols, target, idx, 0)
       }
       guard value.value is Expression(expr) else {
         raise value.span.build_error(
           "cannot store a measurement in a local variable",
         )
       }
-      check_assignment(op, target, expr_type(symbols, expr))
+      let source = expr_type(symbols, expr)
+      if target is ArrayRef(elem, shape, ..) && op.value is Assign {
+        guard source.can_borrow_as(ArrayRef(elem, shape, mutable=false)) else {
+          raise op.span.build_error("incompatible array assignment")
+        }
+      } else {
+        check_assignment(op, target, source)
+      }
     }
     _ => ()
   }
@@ -540,13 +575,12 @@ fn nonempty_domain(symbols : SymbolTable, domain : Iteration) -> Bool {
 }
 
 ///|
-fn check_switch_returns(
+fn[T] switch_cases(
   symbols : SymbolTable,
-  cond : Spanned[Expr],
   arms : Array[Spanned[SwitchArm]],
-  result : @semantic.Type,
-) -> Paths raise BuildError {
-  let mut paths = Paths::Returns
+  span : Span,
+  visit : (Spanned[Stmt]) -> T raise BuildError,
+) -> (Map[Int32, T], T?) raise BuildError {
   let mut fallback = None
   let cases = Map([])
   for arm in arms {
@@ -556,12 +590,7 @@ fn check_switch_returns(
     let body = match arm.value {
       Case(_, body) | Default(body) => body
     }
-    let branch = check_statement(
-      symbols,
-      { value: Scope(body.value), span: body.span, },
-      result,
-    )
-    paths = paths.merge(branch)
+    let branch = visit({ value: Scope(body.value), span: body.span, })
     match arm.value {
       Case(values, _) =>
         for v in values {
@@ -575,8 +604,24 @@ fn check_switch_returns(
     }
   }
   guard !cases.is_empty() else {
-    raise cond.span.build_error("switch requires a case")
+    raise span.build_error("switch requires a case")
   }
+  (cases, fallback)
+}
+
+///|
+fn check_switch_returns(
+  symbols : SymbolTable,
+  cond : Spanned[Expr],
+  arms : Array[Spanned[SwitchArm]],
+  result : @semantic.Type,
+) -> Paths raise BuildError {
+  let mut paths = Paths::Returns
+  let (cases, fallback) = switch_cases(symbols, arms, cond.span, body => {
+    let branch = check_statement(symbols, body, result)
+    paths = paths.merge(branch)
+    branch
+  })
   let target = eval_const_integer(symbols, cond) catch {
     _ => return if fallback is None { paths.merge(FallsThrough) } else { paths }
   }
@@ -634,5 +679,64 @@ fn local_index(dest : Spanned[LValue]) -> Spanned[Expr]? raise BuildError {
     [] => None
     [{ value: Items([Single(i)]), .. }] => Some(i)
     _ => raise dest.span.build_error("expected a single bit index")
+  }
+}
+
+///|
+fn indexed_type(
+  symbols : SymbolTable,
+  base : @semantic.Type,
+  idx : Spanned[IndexList],
+  depth : Int32,
+) -> @semantic.Type raise BuildError {
+  let mut ty = base
+  let mut kept = 0
+  match idx.value {
+    Set(_) => kept = 1
+    Items(items) =>
+      for item in items {
+        match item {
+          Single(i) =>
+            ty = @semantic.index_type(
+              ty,
+              expr_type(symbols, i, depth~),
+              i.span.source_range(),
+            )
+          Range(_) => kept += 1
+        }
+      }
+  }
+  if kept == 0 {
+    return ty
+  }
+  guard ty is ArrayRef(elem, shape, mutable~) else {
+    raise idx.span.build_error("expected an array slice")
+  }
+  let rank = match shape {
+    Sizes(sizes) => sizes.length()
+    Rank(n) => n
+  }
+  guard kept <= rank else {
+    raise idx.span.build_error("too many array indices")
+  }
+  // Slice lengths can depend on the caller. Check their sizes at the call.
+  ArrayRef(elem, Rank(rank), mutable~)
+}
+
+///|
+fn check_array_overlap(
+  values : Array[Symbol],
+  args : Array[Spanned[Expr]],
+) -> Unit raise BuildError {
+  for i, arg in values {
+    guard arg is ArrayData(ArrayRef(_, _, mutable=true), view, _) else {
+      continue
+    }
+    for j in 0..<i {
+      if values[j] is ArrayData(ArrayRef(_, _, mutable=true), other, _) &&
+        view.overlaps(other) {
+        raise args[i].span.build_error("overlapping mutable array arguments")
+      }
+    }
   }
 }

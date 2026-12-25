@@ -7,6 +7,7 @@ priv enum Symbol {
   Decl(Binding)
   Const(EvalValue)
   Input(EvalValue)
+  ArrayData(@semantic.Type, @semantic.ArrayRef, Register?)
   Local(@semantic.Type, Ref[EvalValue?])
   // Represents a variable whose type is known but whose value is unknown during semantic analysis
   Typed(@semantic.Type)
@@ -36,6 +37,8 @@ priv struct SymbolTable {
   mut scope : Scope
   entries : Map[SymbolId, Symbol]
   mut next_id : Int32
+  // Tracks array writes to detect mutations inside runtime-dependent control flow.
+  mut array_writes : Int32
 }
 
 ///|
@@ -44,6 +47,7 @@ fn SymbolTable::new() -> SymbolTable {
     scope: { kind: Global, names: {}, parent: None, },
     entries: {},
     next_id: 0,
+    array_writes: 0,
   }
   for (name, gate) in @builder.builtin_gates {
     table.insert(name, Decl(Gate(gate)))
@@ -153,4 +157,15 @@ fn SymbolTable::resolve_local(
     )
   }
   (ty, cell)
+}
+
+///|
+fn SymbolTable::check_writes(
+  self : SymbolTable,
+  before : Int32,
+  span : Span,
+) -> Unit raise BuildError {
+  guard self.array_writes == before else {
+    raise span.build_error("array writes cannot depend on runtime control flow")
+  }
 }

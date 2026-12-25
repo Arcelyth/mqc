@@ -562,3 +562,107 @@ test "local assignments in a while loop consume the expansion budget" {
   )
   assert_eq(error.message, "circuit expansion limit exceeded")
 }
+
+///|
+test "array parameters share selected cells through nested calls" {
+  let source =
+    #|def increment(mutable array[int, #dim=1] row) {
+    #|  for int i in [0:sizeof(row)-1] row[i] += 1;
+    #|}
+    #|def update(mutable array[int, 2, 4] a) {
+    #|  increment(a[1, 3:-2:0]);
+    #|}
+    #|def read(readonly array[int, #dim=2] a) -> int {
+    #|  return a[-1, 1] + a[1][3];
+    #|}
+    #|array[int, 2, 4] a = {{0,0,0,0}, {0,1,0,2}};
+    #|qubit[6] q;
+    #|update(a);
+    #|reset q[read(a)];
+    #|reset q[a[1,2]];
+  let ops = @qasm3.loads(source).instructions().collect()
+  assert_eq(ops.map(op => op.targets()[0].id()), [5U, 0U])
+}
+
+///|
+test "readonly references cannot write or become mutable" {
+  let source =
+    #|def put(mutable array[int, 2] a) { a[0] = 1; }
+    #|array[int, 2] values;
+  for body in ["a[0] = 1;", "put(a);"] {
+    let program = source +
+      "def f(readonly array[int, 2] a) { " +
+      body +
+      " } f(values);"
+    assert_true(load_error(program).message.contains("readonly"))
+  }
+}
+
+///|
+test "array references reject overlapping writes but accept disjoint slices" {
+  let source =
+    #|def put(mutable array[int, 2] a, mutable array[int, 2] b) {
+    #|  a[0] = 1;
+    #|  b[0] = 2;
+    #|}
+    #|array[int, 4] a;
+  ignore(@qasm3.loads(source + "put(a[0:1], a[2:3]);"))
+  let error = load_error(source + "put(a[0:1], a[1:2]);")
+  assert_true(error.message.contains("overlapping"))
+}
+
+///|
+test "array arguments must match the declared element type and dimensions" {
+  for param in ["int, 3", "int, #dim=2", "int[8], 2", "float, 2"] {
+    let source = "def f(readonly array[\{param}] a) {} array[int, 2] a; f(a);"
+    assert_true(
+      load_error(source).message.contains("element type or dimensions"),
+    )
+  }
+}
+
+///|
+test "mutable calls in a loop update the array on each iteration" {
+  let source =
+    #|def increment(mutable array[int, 1] a) { a[0] += 1; }
+    #|array[int, 1] a = {0};
+    #|for int i in [0:2] increment(a);
+    #|qubit[4] q;
+    #|reset q[a[0]];
+  let ops = @qasm3.loads(source).instructions().collect()
+  assert_eq(ops[0].targets()[0].id(), 3U)
+}
+
+///|
+test "array writes cannot depend on a measurement" {
+  let source =
+    #|def set(mutable array[int, 1] a) { a[0] = 1; }
+    #|array[int, 1] a = {0};
+    #|qubit q;
+    #|bit c = measure q;
+    #|if (c) set(a);
+  assert_true(load_error(source).message.contains("runtime control flow"))
+}
+
+///|
+test "a rank-only reference checks fixed sizes when forwarded" {
+  let source =
+    #|def read(readonly array[int, 2] a) -> int { return a[0]; }
+    #|def forward(readonly array[int, #dim=1] a) -> int { return read(a); }
+    #|array[int, 3] a = {1, 2, 3};
+    #|forward(a);
+  assert_true(load_error(source).message.contains("dimensions"))
+}
+
+///|
+test "an unrelated array keeps an invariant loop compact" {
+  let source =
+    #|array[int, 1] values;
+    #|qubit q;
+    #|for int i in [0:1000000] reset q;
+  let circuit = @qasm3.loads(source, max_instructions=5)
+  assert_true(
+    circuit.instructions().next().unwrap().operation()
+    is ControlFlow(ForLoop(_)),
+  )
+}

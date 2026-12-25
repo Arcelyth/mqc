@@ -133,7 +133,9 @@ fn[I] Builder::registers(
 ) -> @circuit.RegisterData[I] {
   let mut data = @circuit.RegisterData::new()
   for symbol in self.symbols.entries.values() {
-    if symbol is Decl(Wires(r)) && r.kind == kind && !r.scalar {
+    if symbol is (Decl(Wires(r)) | ArrayData(_, _, Some(r))) &&
+      r.kind == kind &&
+      !r.scalar {
       data = data.add(
         r.name,
         ReadOnlyArray::from_array(wires[r.base:r.base + r.size]),
@@ -158,6 +160,8 @@ fn Builder::global_statement(
       }
     }
     QuantumDecl(ty, name) | LegacyDecl(ty, name) => ignore(b.register(ty, name))
+    ClassicalDecl(ty, name, init) if ty.value is ArrayType(_, _) =>
+      b.declare_array(ty, name, init)
     ClassicalDecl(ty, name, init) if !(ty.value is Duration) => {
       let target = b.register(ty, name)
       if init is Some(i) {
@@ -210,6 +214,20 @@ fn Builder::statement(
     Alias(name, parts) =>
       b.symbols.bind(name, Decl(Alias(b.resolve_alias(name, parts))))
     Assignment(target, op, value) => {
+      match b.symbols.resolve(target.value.name.value.to_owned()) {
+        Some(ArrayData(ArrayRef(_, _, mutable=false), _, _)) =>
+          raise op.span.build_error("cannot assign to a readonly array")
+        Some(ArrayData(_, array, _)) if value.value is Expression(expr) =>
+          return assign_array(
+            b.symbols,
+            subscript(array, target.value.indices, e => b.eval(e)),
+            op,
+            expr,
+            e => b.eval(e),
+          )
+        Some(Local(_, _)) => return b.assign_local(target, op, value)
+        _ => ()
+      }
       let dest = b.select(target.value, Classical)
       guard op.value is Assign else {
         if value.value is Expression(expr) {
@@ -254,7 +272,9 @@ fn Builder::statement(
     Box(width, body) => {
       let duration = width.map(expr => b.duration(expr))
       b.budget.reserve(1, stmt.span.source_range())
-      let circuit = b.scope_body(body)
+      let sub = { ..b, ops: [], phases: [], }
+      sub.block({ value: Scope(body.value), span: body.span, })
+      let circuit = sub.finish_block(body.span)
       b.append_block(stmt.span, c => c.box(circuit, duration?))
     }
     Break | Continue => {
@@ -308,6 +328,10 @@ fn Builder::eval(
       }
       eval_binary(lhs, op, eval(right))
     }
+    Call({ value: "sizeof", .. }, args) =>
+      eval_sizeof(b.symbols, args.value, expr.span, eval)
+    Index(_, _) if b.base_symbol(expr) is Some(ArrayData(_, _, _)) =>
+      eval_array(b.symbols, expr, eval).read(expr.span.source_range())
     Call(name, args) => {
       guard b.symbols.resolve(name.value.to_owned())
         is Some(Routine(_, _, _, _)) else {
@@ -362,9 +386,25 @@ fn Builder::register(
     Bit(w) => (Classical, w)
     _ => raise ty.span.build_error("expected a qubit or bit declaration")
   }
+  let r = b.allocate_register(kind, width, name)
+  b.symbols.bind(name, Decl(Wires(r)))
+  if r.scalar {
+    Single(r, 0)
+  } else {
+    Whole(r)
+  }
+}
+
+///|
+fn Builder::allocate_register(
+  b : Builder,
+  kind : WireKind,
+  width : Int32?,
+  name : Spanned[StringView],
+) -> Register raise BuildError {
   let size = width.unwrap_or(1)
   guard size <= b.max_wires - b.qubit_count() - b.nc else {
-    raise ty.span.build_error("wire limit exceeded")
+    raise name.span.build_error("wire limit exceeded")
   }
   let base = if kind == Quantum { b.qubit_count() } else { b.nc }
   let r : @builder.Register = {
@@ -374,17 +414,12 @@ fn Builder::register(
     name: name.value.to_owned(),
     scalar: width is None,
   }
-  b.symbols.bind(name, Decl(Wires(r)))
   if kind == Quantum {
     b.virtual_count += size
   } else {
     b.nc += size
   }
-  if r.scalar {
-    Single(r, 0)
-  } else {
-    Whole(r)
-  }
+  r
 }
 
 ///|
@@ -606,6 +641,13 @@ fn Builder::argument(
   expr : Spanned[Expr],
   target : @semantic.Type,
 ) -> Symbol raise BuildError {
+  if target is ArrayRef(_, _, ..) {
+    return ArrayData(
+      target,
+      eval_array(b.symbols, expr, e => b.eval(e), target~),
+      None,
+    )
+  }
   if target is Qubit(_) {
     let wires = b.wire_expr(expr)
     guard selection_type(wires) == target else {
@@ -643,6 +685,7 @@ fn Builder::call_subroutine(
   b.budget.reserve(1, name.span.source_range())
   // Evaluate every argument before any parameter can hide a caller's name.
   let values = args.mapi((i, expr) => b.argument(expr, types[i]))
+  check_array_overlap(values, args)
   b.symbols.enter(Call(limit))
   defer b.symbols.leave()
   for i, p in def.parameters {
@@ -708,10 +751,6 @@ fn Builder::run_statement(
       b.symbols.bind(name, Local(target, Ref(value)))
       Next
     }
-    Assignment(dest, op, value) => {
-      b.assign_local(dest, op, value)
-      Next
-    }
     Return(None) => Returned(Void)
     Return(Some(value)) => Returned(b.return_value(value, result))
     Break => Break
@@ -734,9 +773,19 @@ fn Builder::run_statement(
     For(ty, name, domain, body) if needs_interpreter(body) =>
       b.run_for(ty, name, domain, body, result)
     While(cond, body) if needs_interpreter(body) =>
-      b.run_while(cond, body, result)
-    Switch(cond, arms) if needs_interpreter(stmt) =>
-      b.run_switch(cond, arms, result)
+      b.run_while(cond, body, result, b.pure_predicate(cond, 0))
+    Switch(cond, arms) if needs_interpreter(stmt) => {
+      guard b.switch_target(cond) is Constant(target) else {
+        raise cond.span.build_error(
+          "subroutine control flow depends on a runtime value",
+        )
+      }
+      if selected_case(b.symbols, target, arms, cond.span) is Some(body) {
+        b.run_block(body, result)
+      } else {
+        Next
+      }
+    }
     _ => {
       b.statement(stmt)
       Next
@@ -763,7 +812,10 @@ fn Builder::assign_local(
     let base = eval_name(b.symbols, name.value, name.span, false)
     let index = b.eval(i)
     let bit = base.index(index, span, i.span.source_range())
-    let updated = assigned_value(Some(bit), op, b.eval(expr), Bit(None))
+    let updated = assigned_value(Some(bit), op, b.eval(expr)).coerce(
+      Bit(None),
+      op.span.source_range(),
+    )
     if bit.truth(span) != updated.truth(span) {
       let (bits, width) = base.bit_pattern(span)
       let n = index.integer(span)
@@ -771,30 +823,13 @@ fn Builder::assign_local(
       cell.val = Some(base.with_bits(bits ^ (1N << shift), width, span))
     }
   } else {
-    cell.val = Some(assigned_value(cell.val, op, b.eval(expr), ty))
+    cell.val = Some(
+      assigned_value(cell.val, op, b.eval(expr)).coerce(
+        ty,
+        op.span.source_range(),
+      ),
+    )
   }
-}
-
-///|
-fn assigned_value(
-  current : EvalValue?,
-  op : Spanned[AssignOp],
-  rhs : EvalValue,
-  ty : @semantic.Type,
-) -> EvalValue raise BuildError {
-  let result = if assignment_binary(op.value) is Some(binary) {
-    guard current is Some(lhs) else {
-      raise op.span.build_error(
-        "compound assignment to an uninitialized variable",
-      )
-    }
-    eval_binary(lhs, { value: binary, span: op.span, }, rhs)
-  } else if op.value is BitNot {
-    eval_unary(rhs, { value: BitNot, span: op.span, })
-  } else {
-    rhs
-  }
-  result.coerce(ty, op.span.source_range())
 }
 
 ///|
@@ -803,9 +838,10 @@ fn Builder::run_while(
   cond : Spanned[Expr],
   body : Spanned[Stmt],
   result : @semantic.Type,
+  initial : Predicate,
 ) -> Flow raise BuildError {
-  for ;; {
-    guard b.pure_predicate(cond, 0) is Known(taken) else {
+  for condition = initial {
+    guard condition is Known(taken) else {
       raise cond.span.build_error(
         "subroutine control flow depends on a runtime value",
       )
@@ -814,12 +850,15 @@ fn Builder::run_while(
       return Next
     }
     b.budget.reserve(1, cond.span.source_range())
-    b.symbols.enter(Loop)
-    defer b.symbols.leave()
-    match b.run_statement(body, result) {
-      Returned(_) as flow => return flow
+    let flow = {
+      b.symbols.enter(Loop)
+      defer b.symbols.leave()
+      b.run_statement(body, result)
+    }
+    match flow {
+      Returned(_) => return flow
       Break => return Next
-      Next | Continue => continue
+      Next | Continue => continue b.pure_predicate(cond, 0)
     }
   }
 }
@@ -846,33 +885,6 @@ fn Builder::run_for(
       Break => break
       Next | Continue => continue
     }
-  }
-  Next
-}
-
-///|
-fn Builder::run_switch(
-  b : Builder,
-  cond : Spanned[Expr],
-  arms : Array[Spanned[SwitchArm]],
-  result : @semantic.Type,
-) -> Flow raise BuildError {
-  guard b.switch_target(cond) is Constant(target) else {
-    raise cond.span.build_error(
-      "subroutine control flow depends on a runtime value",
-    )
-  }
-  for arm in arms {
-    let body = match arm.value {
-      Case(values, body) => {
-        if !values.iter().any(v => eval_const_integer(b.symbols, v) == target) {
-          continue
-        }
-        body
-      }
-      Default(body) => body
-    }
-    return b.run_block({ value: Scope(body.value), span: body.span, }, result)
   }
   Next
 }
@@ -1036,15 +1048,22 @@ priv enum Predicate {
 }
 
 ///|
-fn Builder::is_wire(b : Builder, expr : Spanned[Expr]) -> Bool {
+fn Builder::base_symbol(b : Builder, expr : Spanned[Expr]) -> Symbol? {
   for e = expr {
     match e.value {
       Group(inner) | Index(inner, _) => continue inner
-      Identifier(name) =>
-        return b.symbols.resolve(name.to_owned())
-          is Some(Decl(Wires(_) | Alias(_)))
-      _ => return false
+      Identifier(name) => return b.symbols.resolve(name.to_owned())
+      _ => return None
     }
+  }
+}
+
+///|
+fn Builder::is_wire(b : Builder, expr : Spanned[Expr]) -> Bool {
+  match b.base_symbol(expr) {
+    Some(Decl(Wires(_) | Alias(_))) => true
+    Some(ArrayData(_, view, Some(_))) => view.is_uninitialized()
+    _ => false
   }
 }
 
@@ -1055,7 +1074,9 @@ fn Builder::pure_predicate(
   depth : Int32,
 ) -> Predicate raise BuildError {
   let sub = { ..b, ops: [], phases: [], }
+  let writes = b.symbols.array_writes
   let result = sub.predicate(expr, depth)
+  b.symbols.check_writes(writes, expr.span)
   guard sub.ops.is_empty() && sub.phases.is_empty() else {
     raise expr.span.build_error(
       "this condition cannot execute circuit instructions",
@@ -1105,7 +1126,7 @@ fn Builder::predicate(
       }
     }
     Binary(op, l, r) if op.value is (Equal | NotEqual) && b.is_wire(l) => {
-      let bits = b.select(wire_ref(l), Classical)
+      let bits = b.select(indexed_name(l), Classical)
       let rhs = b.eval(r)
       ignore(binary_type(op, bit_type(bits), rhs.ty()))
       let value = match rhs {
@@ -1126,7 +1147,7 @@ fn Builder::predicate(
     }
     _ if b.is_wire(expr) =>
       Dynamic(BitTest::{
-        bits: b.select(wire_ref(expr), Classical),
+        bits: b.select(indexed_name(expr), Classical),
         expected: None,
       })
     _ => {
@@ -1155,7 +1176,9 @@ fn Builder::block_body(
 ) -> @circuit.Circuit[@circuit.Qubit] raise BuildError {
   guard stmt is Some(s) else { return try! @circuit.Circuit::new([]) }
   let sub = { ..b, ops: [], phases: [], }
+  let writes = b.symbols.array_writes
   sub.block(s, kind~)
+  b.symbols.check_writes(writes, s.span)
   sub.finish_block(s.span)
 }
 
@@ -1208,7 +1231,7 @@ fn Builder::switch_target(
       guard target is (Int(size) | UInt(size)) else {
         raise ty.span.build_error("expected an integer switch target")
       }
-      let bits = b.select(wire_ref(arg), Classical)
+      let bits = b.select(indexed_name(arg), Classical)
       // An unsized switch selector already uses the circuit's Int32 conversion.
       if size is Some(_) && !bit_type(bits).can_cast_to(target) {
         raise ty.span.build_error("integer width must match the selected bits")
@@ -1234,6 +1257,12 @@ fn Builder::switch(
 ) -> Unit raise BuildError {
   b.budget.reserve(1, cond.span.source_range())
   let target = b.switch_target(cond)
+  if target is Constant(n) {
+    if selected_case(b.symbols, n, arms, cond.span) is Some(body) {
+      b.block(body)
+    }
+    return
+  }
   let cases = []
   let mut default = None
   for arm in arms {
@@ -1262,9 +1291,7 @@ fn Builder::while_loop(
 ) -> Unit raise BuildError {
   b.budget.reserve(1, cond.span.source_range())
   let condition = match b.pure_predicate(cond, 0) {
-    Known(false) => return
-    Known(true) =>
-      raise cond.span.build_error("constant true while loops are unsupported")
+    Known(_) as initial => return ignore(b.run_while(cond, body, Void, initial))
     Dynamic(predicate) => predicate
   }
   let circuit = b.block_body(Some(body), kind=Loop)
@@ -1359,8 +1386,9 @@ fn Builder::for_loop(
     sub.block_contents(body)
     sub
   }
+  let writes = b.symbols.array_writes
   let first = iteration(value(0))
-  if !used {
+  if !used && writes == b.symbols.array_writes {
     let circuit = first.finish_block(body.span)
     b.append_block(domain.span, c => c.for_loop(count, circuit))
     return
@@ -1420,24 +1448,6 @@ fn Builder::block(
 }
 
 ///|
-fn wire_ref(expr : Spanned[Expr]) -> LValue raise BuildError {
-  let indices = []
-  let mut base = expr
-  for ;; {
-    match base.value {
-      Group(inner) => base = inner
-      Index(inner, idx) => {
-        indices.push(idx)
-        base = inner
-      }
-      Identifier(value) =>
-        return { name: { value, span: base.span, }, indices: indices.rev(), }
-      _ => raise base.span.build_error("expected a declared wire or register")
-    }
-  }
-}
-
-///|
 fn Builder::wire_expr(
   b : Builder,
   expr : Spanned[Expr],
@@ -1446,7 +1456,7 @@ fn Builder::wire_expr(
     Group(inner) => b.wire_expr(inner)
     HardwareQubit(text) =>
       b.operand({ value: Hardware(text), span: expr.span, })
-    _ => b.resolve_wires(wire_ref(expr))
+    _ => b.resolve_wires(indexed_name(expr))
   }
 }
 
@@ -1493,7 +1503,12 @@ fn Builder::resolve_wires(
   let key = ref_.name.value.to_owned()
   let mut selected : Selection = match b.symbols.resolve(key) {
     Some(Formal(Qubit(q))) => q
-    Some(Decl(Wires(r))) => if r.scalar { Single(r, 0) } else { Whole(r) }
+    Some(Decl(Wires(r))) | Some(ArrayData(_, _, Some(r))) =>
+      if r.scalar {
+        Single(r, 0)
+      } else {
+        Whole(r)
+      }
     Some(Decl(Alias(a))) => a
     _ if b.symbols.scope.kind is Definition =>
       raise ref_.name.span.build_error(
@@ -1577,56 +1592,62 @@ fn Builder::slice(
     raise idx.span.build_error("cannot index a scalar wire")
   }
   let n = source.width()
-  fn index(e : Spanned[Expr]) -> Int32 raise BuildError {
-    let i = b.eval_integer(e)
-    guard i >= -n && i < n else {
-      raise e.span.build_error("wire index out of bounds")
-    }
-    if i < 0 {
-      n + i
-    } else {
-      i
-    }
-  }
-  match idx.value {
-    Items([Single(e)]) => {
-      let (r, i) = source.at(index(e))
+  match eval_indices(idx, e => b.eval(e)) {
+    [Single(value, span)] => {
+      let (r, i) = source.at(@semantic.normalized_index(value, n, span))
       Single(r, i)
     }
-    Set(es) => {
-      let seen = Map([])
-      for e in es {
-        let i = index(e)
-        guard !seen.contains(i) else {
-          raise e.span.build_error("duplicate wire index")
-        }
-        seen[i] = ()
-      }
-      guard !seen.is_empty() else {
-        raise idx.span.build_error("empty wire selection")
-      }
-      View(
-        ReadOnlyArray::from_array(seen.keys().map(i => source.at(i)).collect()),
-      )
+    [Set(values)] => {
+      let indices = @semantic.index_set(values, n, idx.span.source_range())
+      View(ReadOnlyArray::from_array(indices.map(i => source.at(i))))
     }
-    Items([Range({ value: bounds, .. })]) => {
-      let step = bounds.step.map(e => b.eval_integer(e)).unwrap_or(1)
-      guard step != 0 else { raise idx.span.build_error("zero slice step") }
-      let start = bounds.start
-        .map(index)
-        .unwrap_or(if step > 0 { 0 } else { n - 1 })
-      let stop = bounds.stop
-        .map(index)
-        .unwrap_or(if step > 0 { n - 1 } else { 0 })
-      guard (step > 0 && start <= stop) || (step < 0 && start >= stop) else {
-        raise idx.span.build_error("empty wire selection")
-      }
-      if start == 0 && stop == n - 1 && step == 1 {
+    [Range(first, step, last, span)] => {
+      let (start, count) = @semantic.slice_range(first, step, last, n, span)
+      if start == 0 && step == 1 && count == n {
         return source
       }
-      let count = (stop - start) / step + 1
       View(ReadOnlyArray::makei(count, i => source.at(start + i * step)))
     }
     _ => raise idx.span.build_error("expected a one-dimensional wire selection")
   }
+}
+
+///|
+fn Builder::declare_array(
+  b : Builder,
+  ty : Spanned[Type],
+  name : Spanned[StringView],
+  init : Spanned[Initializer]?,
+) -> Unit raise BuildError {
+  guard resolve_type(ty, b.symbols) is ArrayType(element, shape) else {
+    raise ty.span.build_error("expected an array")
+  }
+  // One-dimensional bit arrays can also serve as measurement registers.
+  let reg = if element is Bit(None) && shape.length() == 1 {
+    Some(b.allocate_register(Classical, Some(shape[0]), name))
+  } else {
+    None
+  }
+  if reg is Some(r) &&
+    init is Some({ value: Value(value), .. }) &&
+    (
+      value.value is Measure(_) ||
+      value.value is Expression({ value: Call(_, _), .. })
+    ) {
+    b.assign_measurement(value, Whole(r))
+    return b.symbols.bind(name, Decl(Wires(r)))
+  }
+  let view = @semantic.ArrayRef::new(
+    element,
+    shape,
+    b.budget,
+    ty.span.source_range(),
+  )
+  if init is Some(value) {
+    initialize_array(b.symbols, view, value, e => b.eval(e))
+  }
+  b.symbols.bind(
+    name,
+    ArrayData(ArrayRef(element, Sizes(shape), mutable=true), view, reg),
+  )
 }

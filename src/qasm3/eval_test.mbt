@@ -56,3 +56,30 @@ test "subroutine results compose in expressions without executing skipped calls"
   let ops = @qasm3.loads(source).instructions().collect()
   assert_eq(ops.map(op => op.targets()[0].id()), [2U])
 }
+
+///|
+test "sizeof accepts a fixed array dimension in a constant expression" {
+  let source =
+    #|def width(readonly array[int, 2, 3] a) -> uint {
+    #|  const uint n = sizeof(a, 1);
+    #|  return n;
+    #|}
+    #|array[int, 2, 3] a;
+    #|qubit[sizeof(a[0]) + 1] q;
+    #|reset q[width(a)];
+  let circuit = @qasm3.loads(source)
+  assert_eq(circuit.qids().length(), 4)
+  assert_eq(circuit.instructions().next().unwrap().targets()[0].id(), 3U)
+}
+
+///|
+test "a slice of an index set writes through in the selected order" {
+  let source =
+    #|array[int, 4] a = {0, 1, 2, 3};
+    #|a[{3, 0, 2}][0:1] = a[2:3];
+    #|qubit[4] q;
+    #|reset q[a[3]];
+    #|reset q[a[0]];
+  let ops = @qasm3.loads(source).instructions().collect()
+  assert_eq(ops.map(op => op.targets()[0].id()), [2U, 3U])
+}
