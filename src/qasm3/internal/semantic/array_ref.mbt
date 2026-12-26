@@ -210,7 +210,29 @@ pub fn ArrayRef::read(
   guard self.shape.is_empty() else {
     raise Invalid(span, "expected a scalar value")
   }
-  guard self.cells[self.offset] is Some(value) else {
+  self.read_cell(self.offset, span)
+}
+
+///|
+/// Read one element in view order without constructing a scalar view.
+pub fn ArrayRef::read_at(
+  self : ArrayRef,
+  i : Int32,
+  span : SourceRange,
+) -> EvalValue raise BuildError {
+  guard self.shape.length() == 1 && i >= 0 && i < self.shape[0] else {
+    raise Invalid(span, "invalid array iteration index")
+  }
+  self.read_cell(self.offset + self.axes[0].offset(i), span)
+}
+
+///|
+fn ArrayRef::read_cell(
+  self : ArrayRef,
+  offset : Int32,
+  span : SourceRange,
+) -> EvalValue raise BuildError {
+  guard self.cells[offset] is Some(value) else {
     raise Invalid(span, "read of an uninitialized array element")
   }
   value

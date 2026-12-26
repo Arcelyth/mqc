@@ -872,14 +872,13 @@ fn Builder::run_for(
   body : Spanned[Stmt],
   result : @semantic.Type,
 ) -> Flow raise BuildError {
-  let index = loop_type(ty, b.symbols)
+  let index = loop_type(ty, domain.value, b.symbols)
   let (count, value) = b.loop_values(domain, index)
   for i in 0..<count {
     b.budget.reserve(1, domain.span.source_range())
     b.symbols.enter(Loop)
     defer b.symbols.leave()
-    let current = value(i)
-    b.symbols.bind(name, Index(() => current, index))
+    b.symbols.bind(name, value(i))
     match b.run_statement(body, result) {
       Returned(_) as flow => return flow
       Break => break
@@ -1307,7 +1306,17 @@ fn Builder::loop_values(
   b : Builder,
   domain : Spanned[Iteration],
   ty : @semantic.Type,
-) -> (Int32, (Int32) -> Int32) raise BuildError {
+  on_read~ : () -> Unit = () => (),
+) -> (Int32, (Int32) -> Symbol raise BuildError) raise BuildError {
+  fn index(n : Int32) -> Symbol {
+    Index(
+      () => {
+        on_read()
+        n
+      },
+      ty,
+    )
+  }
   match domain.value {
     Set(items) => {
       let values = items.map(e => b.eval_integer(e))
@@ -1316,7 +1325,7 @@ fn Builder::loop_values(
           "value does not fit the loop variable type",
         )
       }
-      (values.length(), i => values[i])
+      (values.length(), i => index(values[i]))
     }
     Range(bounds) => {
       guard bounds.value.start is Some(a) && bounds.value.stop is Some(z) else {
@@ -1346,10 +1355,19 @@ fn Builder::loop_values(
           "value does not fit the loop variable type",
         )
       }
-      (n, value)
+      (n, i => index(value(i)))
     }
-    Expression(_) =>
-      raise domain.span.build_error("expected an integer range or set")
+    Expression(expr) => {
+      let view = eval_array(b.symbols, expr, e => b.eval(e))
+      let span = expr.span.source_range()
+      (
+        view.shape[0],
+        i => {
+          let element = view.read_at(i, span)
+          Local(ty, Ref(Some(element.coerce(ty, span))))
+        },
+      )
+    }
   }
 }
 
@@ -1361,27 +1379,20 @@ fn Builder::for_loop(
   domain : Spanned[Iteration],
   body : Spanned[Stmt],
 ) -> Unit raise BuildError {
-  let index_type = loop_type(ty, b.symbols)
-  let (count, value) = b.loop_values(domain, index_type)
+  let index_type = loop_type(ty, domain.value, b.symbols)
+  // Array elements are copied into mutable locals on every iteration.
+  let mut used = domain.value is Expression(_)
+  let (count, value) = b.loop_values(domain, index_type, on_read=() => {
+    used = true
+  })
   b.budget.reserve(1, domain.span.source_range())
   if count == 0 {
     return
   }
-  // Build the first iteration once. A read in any nested block also counts.
-  let mut used = false
-  fn iteration(current : Int32) -> Builder raise BuildError {
+  fn iteration(current : Symbol) -> Builder raise BuildError {
     b.symbols.enter(Loop)
     defer b.symbols.leave()
-    b.symbols.bind(
-      name,
-      Index(
-        () => {
-          used = true
-          current
-        },
-        index_type,
-      ),
-    )
+    b.symbols.bind(name, current)
     let sub = { ..b, ops: [], phases: [], }
     sub.block_contents(body)
     sub

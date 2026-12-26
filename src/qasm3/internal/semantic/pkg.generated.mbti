@@ -40,6 +40,7 @@ pub fn ArrayRef::is_uninitialized(Self) -> Bool
 pub fn ArrayRef::new(Type, ReadOnlyArray[Int32], @builder.Budget, @builder.SourceRange) -> Self raise @builder.BuildError
 pub fn ArrayRef::overlaps(Self, Self) -> Bool
 pub fn ArrayRef::read(Self, @builder.SourceRange) -> EvalValue raise @builder.BuildError
+pub fn ArrayRef::read_at(Self, Int32, @builder.SourceRange) -> EvalValue raise @builder.BuildError
 pub fn ArrayRef::select(Self, ArrayView[Subscript], @builder.SourceRange) -> Self raise @builder.BuildError
 pub fn ArrayRef::write(Self, EvalValue, @builder.SourceRange) -> Unit raise @builder.BuildError
 

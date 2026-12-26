@@ -268,10 +268,21 @@ fn check_assignment(
 ///|
 fn loop_type(
   ty : Spanned[Type],
+  domain : Iteration,
   symbols : SymbolTable,
 ) -> @semantic.Type raise BuildError {
   let index = resolve_type(ty, symbols)
-  guard index is (Int(_) | UInt(_)) else {
+  if domain is Expression(expr) {
+    guard expr_type(symbols, expr) is ArrayRef(element, shape, ..) &&
+      (shape is Rank(1) || (shape is Sizes(sizes) && sizes.length() == 1)) else {
+      raise expr.span.build_error("expected a one-dimensional array")
+    }
+    guard !(index is Complex(_)) && element.can_promote_to(index) else {
+      raise ty.span.build_error(
+        "array element cannot be promoted to the loop variable type",
+      )
+    }
+  } else if !(index is (Int(_) | UInt(_))) {
     raise ty.span.build_error("expected int or uint loop variable")
   }
   index
@@ -431,10 +442,17 @@ fn check_statement(
     }
     For(ty, name, domain, body) => {
       let nonempty = nonempty_domain(symbols, domain.value)
-      let index = loop_type(ty, symbols)
+      let index = loop_type(ty, domain.value, symbols)
       symbols.enter(Loop)
       defer symbols.leave()
-      symbols.bind(name, Typed(index))
+      symbols.bind(
+        name,
+        if domain.value is Expression(_) {
+          Local(index, Ref(None))
+        } else {
+          Typed(index)
+        },
+      )
       let paths = check_statement(symbols, body, result)
       if paths is Returns && nonempty {
         Returns
@@ -554,6 +572,8 @@ fn known_condition(symbols : SymbolTable, cond : Spanned[Expr]) -> Bool? {
 ///|
 fn nonempty_domain(symbols : SymbolTable, domain : Iteration) -> Bool {
   match domain {
+    // Array sizes are positive and empty slices are rejected.
+    Expression(_) => true
     Set(values) => !values.is_empty()
     Range({ value: { start: Some(start), stop: Some(stop), step, }, .. }) => {
       fn integer(expr : Spanned[Expr]) -> Int32 raise BuildError {

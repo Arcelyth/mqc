@@ -104,6 +104,8 @@ pub fn EvalValue::coerce(
   span : SourceRange,
 ) -> EvalValue raise BuildError {
   match (self, target) {
+    (Boolean(_), Int(_) | UInt(_) | Float(_)) =>
+      self.convert(target, span, explicit=true)
     (Symbolic(_, _), Float(_) | Angle(_)) | (Real(_, _), Angle(_)) =>
       Symbolic(self.numeric(span), target)
     _ => self.convert(target, span)

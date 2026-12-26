@@ -130,3 +130,11 @@ test "local declarations and assignments are checked before a subroutine is call
     assert_true(load_error(source).message.contains(message))
   }
 }
+
+///|
+test "array loop domains require one dimension and a compatible element type" {
+  let matrix = "def f(readonly array[int, 2, 3] a) { for int i in a {} }"
+  let narrow = "array[float[64], 1] a = {1.0}; for float[32] x in a {}"
+  assert_true(load_error(matrix).message.contains("one-dimensional array"))
+  assert_true(load_error(narrow).message.contains("cannot be promoted"))
+}

@@ -666,3 +666,34 @@ test "an unrelated array keeps an invariant loop compact" {
     is ControlFlow(ForLoop(_)),
   )
 }
+
+///|
+test "for loops read a reversed column and an index set in view order" {
+  let source =
+    #|include "stdgates.inc";
+    #|array[float[32], 3, 2] angles = {{0.0, 0.25}, {0.0, 0.5}, {0.0, 0.75}};
+    #|qubit q;
+    #|for float[64] theta in angles[2:-1:0, 1] rx(theta) q;
+    #|for float[64] theta in angles[:, 1][{1, 2, 0}] rx(theta) q;
+  let ops = @qasm3.loads(source).instructions().collect()
+  let angles = ops.map(inst => {
+    guard inst.gate() is Some(Standard(RX(angle))) else { fail("expected RX") }
+    angle.to_angle()
+  })
+  assert_eq(angles, [0.75, 0.5, 0.25, 0.5, 0.75, 0.25])
+}
+
+///|
+test "array loop variables are local copies and early return stops iteration" {
+  let source =
+    #|def first(readonly array[int, #dim=1] values) -> int {
+    #|  for int i in values { i += 1; return i; }
+    #|}
+    #|array[int, 2] a;
+    #|a[0] = 1;
+    #|qubit[3] q;
+    #|reset q[first(a)];
+    #|reset q[a[0]];
+  let ops = @qasm3.loads(source).instructions().collect()
+  assert_eq(ops.map(op => op.targets()[0].id()), [2U, 1U])
+}
