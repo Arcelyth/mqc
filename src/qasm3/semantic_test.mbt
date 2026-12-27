@@ -146,3 +146,15 @@ test "explicit sets reject incompatible elements before a subroutine is called" 
     load_error(source).message.contains("set element cannot be promoted"),
   )
 }
+
+///|
+test "bit loops require a scalar bit variable and a classical collection" {
+  for
+    (source, message) in [
+      ("bit[2] c; for int i in c {}", "bit loop variable"),
+      ("bit[2] c; for bit b in c[0] {}", "bit register"),
+      ("qubit[2] q; for bit b in q {}", "bit operand"),
+    ] {
+    assert_true(load_error(source).message.contains(message))
+  }
+}

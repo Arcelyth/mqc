@@ -95,6 +95,20 @@ fn SymbolTable::bind(
 }
 
 ///|
+fn SymbolTable::base_symbol(
+  self : SymbolTable,
+  expr : Spanned[Expr],
+) -> Symbol? {
+  for e = expr {
+    match e.value {
+      Group(inner) | Index(inner, _) => continue inner
+      Identifier(name) => return self.resolve(name.to_owned())
+      _ => return None
+    }
+  }
+}
+
+///|
 fn SymbolTable::resolve(self : SymbolTable, name : String) -> Symbol? {
   let mut before = None
   for scope = self.scope {

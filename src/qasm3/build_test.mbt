@@ -727,3 +727,39 @@ test "boolean set elements control subroutine branches" {
   let ops = @qasm3.loads(source).instructions().collect()
   assert_eq(ops[0].targets()[0].id(), 1U)
 }
+
+///|
+test "bit register loops read each measurement at execution time" {
+  let source =
+    #|include "stdgates.inc";
+    #|qubit[3] q;
+    #|qubit target;
+    #|x q[0];
+    #|x q[1];
+    #|bit[3] flags = measure q;
+    #|for bit flag in flags {
+    #|  if (flag) x target;
+    #|  measure target;
+    #|}
+  let circuit = @qasm3.loads(source)
+  let result = @simulator.StateVectorSimulator::new().run(circuit)
+  assert_eq(result.records.to_array(), [1, 1, 0, 1, 0, 0])
+}
+
+///|
+test "bit loops preserve the order of slices and concatenated aliases" {
+  let source =
+    #|include "stdgates.inc";
+    #|qubit[3] q;
+    #|qubit target;
+    #|x q[1];
+    #|bit[3] flags = measure q;
+    #|let selected = flags[{2, 0}] ++ flags[1];
+    #|for bit flag in selected[2:-1:0] {
+    #|  if (flag == 1) x target;
+    #|  measure target;
+    #|}
+  let circuit = @qasm3.loads(source)
+  let result = @simulator.StateVectorSimulator::new().run(circuit)
+  assert_eq(result.records.to_array(), [0, 1, 0, 1, 1, 1])
+}

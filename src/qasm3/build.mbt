@@ -330,7 +330,7 @@ fn Builder::eval(
     }
     Call({ value: "sizeof", .. }, args) =>
       eval_sizeof(b.symbols, args.value, expr.span, eval)
-    Index(_, _) if b.base_symbol(expr) is Some(ArrayData(_, _, _)) =>
+    Index(_, _) if b.symbols.base_symbol(expr) is Some(ArrayData(_, _, _)) =>
       eval_array(b.symbols, expr, eval).read(expr.span.source_range())
     Call(name, args) => {
       guard b.symbols.resolve(name.value.to_owned())
@@ -1047,19 +1047,8 @@ priv enum Predicate {
 }
 
 ///|
-fn Builder::base_symbol(b : Builder, expr : Spanned[Expr]) -> Symbol? {
-  for e = expr {
-    match e.value {
-      Group(inner) | Index(inner, _) => continue inner
-      Identifier(name) => return b.symbols.resolve(name.to_owned())
-      _ => return None
-    }
-  }
-}
-
-///|
 fn Builder::is_wire(b : Builder, expr : Spanned[Expr]) -> Bool {
-  match b.base_symbol(expr) {
+  match b.symbols.base_symbol(expr) {
     Some(Decl(Wires(_) | Alias(_))) => true
     Some(ArrayData(_, view, Some(_))) => view.is_uninitialized()
     _ => false
@@ -1353,6 +1342,25 @@ fn Builder::loop_values(
       }
       (n, i => Index(Integer(value(i), ty), on_read))
     }
+    Expression(expr) if b.is_wire(expr) => {
+      let source = indexed_name(expr)
+      let bits = b.select(source, Classical)
+      if bits is Single(_, _) &&
+        !(source.indices.is_empty() &&
+        b.symbols.resolve(source.name.value.to_owned()) is Some(Decl(Alias(_)))) {
+        raise expr.span.build_error(
+          "expected a bit register or classical alias",
+        )
+      }
+      // Each condition must read its own measurement when the circuit runs.
+      (
+        bits.width(),
+        i => {
+          let (reg, bit) = bits.at(i)
+          Decl(Alias(Single(reg, bit)))
+        },
+      )
+    }
     Expression(expr) => {
       let view = eval_array(b.symbols, expr, e => b.eval(e))
       let span = expr.span.source_range()
@@ -1376,7 +1384,7 @@ fn Builder::for_loop(
   body : Spanned[Stmt],
 ) -> Unit raise BuildError {
   let index_type = loop_type(ty, domain.value, b.symbols)
-  // Array elements are copied into mutable locals on every iteration.
+  // Each iteration can bind a different classical wire or array element.
   let mut used = domain.value is Expression(_)
   let (count, value) = b.loop_values(domain, index_type, on_read=() => {
     used = true

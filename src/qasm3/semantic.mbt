@@ -274,6 +274,12 @@ fn loop_type(
 ) -> @semantic.Type raise BuildError {
   let index = resolve_type(ty, symbols)
   if domain is Expression(expr) {
+    if symbols.base_symbol(expr) is Some(Decl(Wires(_) | Alias(_))) {
+      guard index is Bit(None) else {
+        raise ty.span.build_error("expected a bit loop variable")
+      }
+      return index
+    }
     guard expr_type(symbols, expr) is ArrayRef(element, shape, ..) &&
       (shape is Rank(1) || (shape is Sizes(sizes) && sizes.length() == 1)) else {
       raise expr.span.build_error("expected a one-dimensional array")
