@@ -100,7 +100,8 @@ fn expr_type(
           wire_type(r.kind, if r.scalar { None } else { Some(r.size) })
         Some(Decl(Alias(a))) | Some(Formal(Qubit(a))) => selection_type(a)
         Some(ArrayData(ty, _, _)) => ty
-        Some(Index(_, ty)) | Some(Typed(ty)) | Some(Local(ty, _)) => ty
+        Some(Index(value, _)) => value.ty()
+        Some(Typed(ty)) | Some(Local(ty, _)) => ty
         _ => eval_name(symbols, name, expr.span, false).ty()
       }
     Group(e) => infer(e)
@@ -281,6 +282,22 @@ fn loop_type(
       raise ty.span.build_error(
         "array element cannot be promoted to the loop variable type",
       )
+    }
+  } else if domain is Set(items) {
+    for item in items {
+      let source = expr_type(symbols, item)
+      // Unsized numbers take the loop variable's width when converted.
+      let compatible = match (source, index) {
+        (Int(None) | UInt(None), Int(_) | UInt(_)) | (Float(None), Float(_)) =>
+          true
+        (_, Complex(_) | Stretch) => false
+        _ => source.can_promote_to(index)
+      }
+      guard compatible else {
+        raise item.span.build_error(
+          "set element cannot be promoted to the loop variable type",
+        )
+      }
     }
   } else if !(index is (Int(_) | UInt(_))) {
     raise ty.span.build_error("expected int or uint loop variable")

@@ -138,3 +138,11 @@ test "array loop domains require one dimension and a compatible element type" {
   assert_true(load_error(matrix).message.contains("one-dimensional array"))
   assert_true(load_error(narrow).message.contains("cannot be promoted"))
 }
+
+///|
+test "explicit sets reject incompatible elements before a subroutine is called" {
+  let source = "def f() { for bool flag in {true, 1} {} }"
+  assert_true(
+    load_error(source).message.contains("set element cannot be promoted"),
+  )
+}

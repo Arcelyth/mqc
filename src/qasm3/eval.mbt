@@ -60,7 +60,10 @@ fn eval_name(
     Some(Decl(Duration(t))) if !constant => Duration(t)
     Some(Index(_, _)) if constant =>
       raise span.build_error("loop variable '\{name}' is not a constant")
-    Some(Index(index, ty)) => Integer(index(), ty)
+    Some(Index(value, on_read)) => {
+      on_read()
+      value
+    }
     _ => raise span.build_error("unknown numeric parameter '\{name}'")
   }
 }

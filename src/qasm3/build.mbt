@@ -1308,24 +1308,20 @@ fn Builder::loop_values(
   ty : @semantic.Type,
   on_read~ : () -> Unit = () => (),
 ) -> (Int32, (Int32) -> Symbol raise BuildError) raise BuildError {
-  fn index(n : Int32) -> Symbol {
-    Index(
-      () => {
-        on_read()
-        n
-      },
-      ty,
-    )
-  }
   match domain.value {
     Set(items) => {
-      let values = items.map(e => b.eval_integer(e))
-      guard values.iter().all(n => ty.fits_integer(n)) else {
-        raise domain.span.build_error(
-          "value does not fit the loop variable type",
-        )
-      }
-      (values.length(), i => index(values[i]))
+      let values = items.map(item => {
+        let value = b.eval(item)
+        if value is Integer(n, _) &&
+          ty is (Int(_) | UInt(_)) &&
+          !ty.fits_integer(n) {
+          raise item.span.build_error(
+            "value does not fit the loop variable type",
+          )
+        }
+        value.coerce(ty, item.span.source_range())
+      })
+      (values.length(), i => Index(values[i], on_read))
     }
     Range(bounds) => {
       guard bounds.value.start is Some(a) && bounds.value.stop is Some(z) else {
@@ -1355,7 +1351,7 @@ fn Builder::loop_values(
           "value does not fit the loop variable type",
         )
       }
-      (n, i => index(value(i)))
+      (n, i => Index(Integer(value(i), ty), on_read))
     }
     Expression(expr) => {
       let view = eval_array(b.symbols, expr, e => b.eval(e))

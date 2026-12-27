@@ -13,7 +13,7 @@ priv enum Symbol {
   Typed(@semantic.Type)
   Routine(Subroutine, Array[@semantic.Type], @semantic.Type, Int32)
   Formal(@builder.GateFormal)
-  Index(() -> Int32, @semantic.Type)
+  Index(EvalValue, () -> Unit)
 }
 
 ///|

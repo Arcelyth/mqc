@@ -697,3 +697,33 @@ test "array loop variables are local copies and early return stops iteration" {
   let ops = @qasm3.loads(source).instructions().collect()
   assert_eq(ops.map(op => op.targets()[0].id()), [2U, 1U])
 }
+
+///|
+test "explicit sets preserve order and promote values to the loop type" {
+  let source =
+    #|include "stdgates.inc";
+    #|qubit q;
+    #|for float theta in {0.25, 1, 0.25, 0.5} rx(theta) q;
+  let ops = @qasm3.loads(source).instructions().collect()
+  let angles = ops.map(inst => {
+    guard inst.gate() is Some(Standard(RX(angle))) else { fail("expected RX") }
+    angle.to_angle()
+  })
+  assert_eq(angles, [0.25, 1.0, 0.25, 0.5])
+}
+
+///|
+test "boolean set elements control subroutine branches" {
+  let source =
+    #|def count(bool flag) -> int {
+    #|  int n = 0;
+    #|  for bool enabled in {flag, false, !flag} {
+    #|    if (enabled) n += 1;
+    #|  }
+    #|  return n;
+    #|}
+    #|qubit[2] q;
+    #|reset q[count(true)];
+  let ops = @qasm3.loads(source).instructions().collect()
+  assert_eq(ops[0].targets()[0].id(), 1U)
+}
