@@ -23,3 +23,7 @@ preferred_target = "wasm"
 description = "Quantum computing library for MoonBit."
 
 source = "src"
+
+import {
+  "moonbitlang/x@0.5.10",
+}

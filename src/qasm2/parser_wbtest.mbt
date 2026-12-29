@@ -5,13 +5,7 @@ test "Parser parses custom includes and consumes its source once" {
     #|include "pair.inc";
     #|qreg q[2];
     #|pair q[1],q[0];
-  let parser = Parser::new(source, resolve_include=path => {
-    if path == "pair.inc" {
-      Some("gate pair a,b { CX a,b; }")
-    } else {
-      None
-    }
-  })
+  let parser = Parser::new(source, include_path=["src/qasm2/testdata"])
   let circuit = parser.parse()
   assert_eq(circuit.length(), 1)
   let instruction = circuit.instructions().next().unwrap()

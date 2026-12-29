@@ -10,8 +10,7 @@ priv struct Parser {
   mut num_qubits : Int32
   mut num_clbits : Int32
   instructions : Array[@circuit.Instruction[@circuit.Qubit]]
-  /// Optional callback used to resolve include paths.
-  resolve_include : ((String) -> String?)?
+  include_path : ArrayView[String]
   includes : Array[String]
   max_wires : Int32
   /// Remaining expanded instructions.
@@ -19,12 +18,11 @@ priv struct Parser {
 }
 
 ///|
-/// Create a parser for one OpenQASM 2.0 source. The resolver supplies source
-/// for custom includes. The limits apply to declared wires and expanded
-/// instructions.
+/// Create a parser for one OpenQASM 2.0 source. The limits apply to
+/// declared wires and expanded instructions.
 fn Parser::new(
   source : String,
-  resolve_include? : (String) -> String?,
+  include_path~ : ArrayView[String] = [],
   max_wires~ : Int32 = 100_000,
   max_instructions~ : Int32 = 100_000,
 ) -> Parser {
@@ -37,7 +35,7 @@ fn Parser::new(
     num_qubits: 0,
     num_clbits: 0,
     instructions: [],
-    resolve_include,
+    include_path,
     includes: [],
     max_wires,
     remaining: max_instructions,
@@ -230,7 +228,7 @@ fn Parser::include_source(self : Parser) -> Unit raise Qasm2Error {
   guard self.includes.length() < 64 && !self.includes.contains(name) else {
     raise path.span.error("cyclic or excessively nested include '\{name}'")
   }
-  guard self.resolve_include is Some(resolve) && resolve(name) is Some(source) else {
+  guard @qasm.read_include(self.include_path, name) is Some(source) else {
     raise path.span.error("could not resolve include '\{name}'")
   }
   let previous = self.lexer

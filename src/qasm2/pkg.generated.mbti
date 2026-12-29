@@ -7,7 +7,7 @@ import {
 }
 
 // Values
-pub fn loads(String, resolve_include? : (String) -> String?, max_wires? : Int32, max_instructions? : Int32) -> @circuit.Circuit[@circuit.QubitId] raise Qasm2Error
+pub fn loads(String, include_path? : ArrayView[String], max_wires? : Int32, max_instructions? : Int32) -> @circuit.Circuit[@circuit.QubitId] raise Qasm2Error
 
 pub fn[Q : @circuit.Qid] serialize(@circuit.Circuit[Q]) -> String raise ExportError
 

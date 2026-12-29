@@ -42,19 +42,17 @@ pub fn Program::text(self : Program, span : Span) -> StringView {
 
 ///|
 /// Convert a parsed program to a circuit.
+/// Other than `stdgates.inc`, includes search the directories in `include_path` in order.
 pub fn Program::to_circuit(
   self : Program,
+  include_path~ : ArrayView[String] = [],
   max_wires~ : Int32 = 100_000,
   max_instructions~ : Int32 = 100_000,
 ) -> @circuit.Circuit[@circuit.Qubit] raise CircuitImportError {
-  Builder::build(self, max_wires~, max_instructions~) catch {
-    @builder.BuildError::Invalid(range, message) => {
-      let start = range.start.max(0).min(self.source.length())
-      let end = range.end.max(start).min(self.source.length())
-      raise InvalidProgram(
-        Diagnostic::from_source(self.source, start, end, message),
-      )
-    }
+  let sources = [(0, "", self.source)]
+  Builder::build(self, sources, include_path, max_wires~, max_instructions~) catch {
+    @builder.BuildError::Invalid(range, message) =>
+      raise InvalidProgram(Diagnostic::from_sources(sources, range, message))
   }
 }
 

@@ -33,3 +33,30 @@ fn Diagnostic::from_source(
   }
   { start: a, end: b, line, column: col, message, }
 }
+
+///|
+/// Gate bodies can fail after their file has been processed.
+/// Find the file that owns the error and report the position within it.
+fn Diagnostic::from_sources(
+  // (offset, filename, source)
+  sources : Array[(Int32, String, String)],
+  range : @builder.SourceRange,
+  message : String,
+) -> Diagnostic {
+  for (offset, name, source) in sources {
+    if range.start >= offset && range.start <= offset + source.length() {
+      let message = if offset == 0 {
+        message
+      } else {
+        "in '\{name}': \{message}"
+      }
+      return Diagnostic::from_source(
+        source,
+        range.start - offset,
+        range.end - offset,
+        message,
+      )
+    }
+  }
+  Diagnostic::from_source(sources[0].2, 0, 0, message)
+}

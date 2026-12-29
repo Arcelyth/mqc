@@ -1,6 +1,9 @@
 ///|
 priv struct Parser {
   source : String
+  // Distinguishes source locations across multiple files.
+  // For example, main.qasm and custom.inc can both contain an error at character position 67.
+  offset : Int32
   ts : Array[Token]
   mut i : Int32
   mut depth : Int32
@@ -66,7 +69,7 @@ fn Parser::need(p : Parser, k : TokenKind) -> Unit raise ParseError {
 fn Parser::span(p : Parser, a : Int32) -> Span {
   let start = p.ts[a].start
   let end = if p.i == a { start } else { p.ts[p.i - 1].end }
-  { start, end, first: a, limit: p.i, }
+  { start: p.offset + start, end: p.offset + end, first: a, limit: p.i, }
 }
 
 ///|
@@ -98,10 +101,39 @@ fn Parser::name(p : Parser) -> Spanned[StringView] raise ParseError {
 
 ///|
 pub fn parse(source : String) -> Program raise ParseError {
+  parse_source(source, 0)
+}
+
+///|
+/// Leave one offset for the end of each file so an error there
+/// cannot point to the first character of the next file.
+fn parse_include(
+  sources : Array[(Int32, String, String)],
+  name : String,
+  source : String,
+  span : Span,
+) -> Program raise BuildError {
+  let (base, _, previous) = sources[sources.length() - 1]
+  guard previous.length() < 2147483647 - base - source.length() else {
+    raise span.build_error("included source is too large")
+  }
+  let offset = base + previous.length() + 1
+  sources.push((offset, name, source))
+  parse_source(source, offset) catch {
+    Syntax(d) =>
+      raise @builder.BuildError::Invalid(
+        { start: offset + d.start, end: offset + d.end, },
+        d.message,
+      )
+  }
+}
+
+///|
+fn parse_source(source : String, offset : Int32) -> Program raise ParseError {
   let ts = lex(source) catch {
     Invalid(at, msg) => raise diagnostic(source, at, at, msg)
   }
-  let p : Parser = { source, ts, i: 0, depth: 0, }
+  let p : Parser = { source, offset, ts, i: 0, depth: 0, }
   let version = if p.eat(OPENQASM) {
     let v = p.raw()
     p.need(VersionSpecifier)

@@ -1,6 +1,7 @@
 import {
   "Arcelyth/mqc/circuit",
   "Arcelyth/mqc/gate",
+  "Arcelyth/mqc/internal/qasm",
   "Arcelyth/mqc/maths",
   "Arcelyth/mqc/qinfo",
   "Arcelyth/mqc/qasm3/internal/builder",

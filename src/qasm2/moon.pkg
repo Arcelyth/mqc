@@ -1,6 +1,7 @@
 import {
   "Arcelyth/mqc/circuit",
   "Arcelyth/mqc/gate",
+  "Arcelyth/mqc/internal/qasm",
   "Arcelyth/mqc/qinfo",
   "moonbitlang/core/bigint",
   "moonbitlang/core/debug",

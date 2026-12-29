@@ -14,14 +14,16 @@ using @builder {
 
 ///|
 /// Load an executable qubit circuit from OpenQASM 3 source.
+/// `stdgates.inc` is built in. Other includes search `include_path` in order.
 /// The limits bound circuit wires and work spent expanding gate calls.
 pub fn loads(
   source : String,
+  include_path~ : ArrayView[String] = [],
   max_wires~ : Int32 = 100_000,
   max_instructions~ : Int32 = 100_000,
 ) -> @circuit.Circuit[@circuit.Qubit] raise CircuitImportError {
   let program = parse(source) catch { Syntax(d) => raise InvalidProgram(d) }
-  program.to_circuit(max_wires~, max_instructions~)
+  program.to_circuit(include_path~, max_wires~, max_instructions~)
 }
 
 ///|
@@ -48,6 +50,8 @@ priv struct Builder {
 ///|
 fn Builder::build(
   program : Program,
+  sources : Array[(Int32, String, String)],
+  include_path : ArrayView[String],
   max_wires~ : Int32 = 100_000,
   max_instructions~ : Int32 = 100_000,
 ) -> @circuit.Circuit[@circuit.Qubit] raise BuildError {
@@ -65,13 +69,7 @@ fn Builder::build(
     raise program.span.build_error("circuit limits must be nonnegative")
   }
 
-  // Check version.
-  if program.version is Some(v) && !(v.value is ("3" | "3.0" | "3.1")) {
-    raise v.span.build_error("unsupported OpenQASM version")
-  }
-  for stmt in program.statements {
-    b.global_statement(stmt)
-  }
+  b.global_statements(program, sources, include_path, [])
   // Build circuit.
   try {
     let qubits = Array::makei(b.qubit_count(), @builder.qubit_id)
@@ -146,19 +144,49 @@ fn[I] Builder::registers(
 }
 
 ///|
+fn Builder::global_statements(
+  b : Builder,
+  program : Program,
+  sources : Array[(Int32, String, String)],
+  include_path : ArrayView[String],
+  stack : Array[String],
+) -> Unit raise BuildError {
+  if program.version is Some(v) && !(v.value is ("3" | "3.0" | "3.1")) {
+    raise v.span.build_error("unsupported OpenQASM version")
+  }
+  for stmt in program.statements {
+    guard stmt.value is Include(path) else {
+      b.global_statement(stmt)
+      continue
+    }
+    let name = path.value[1:path.value.length() - 1].to_owned()
+    if name == "stdgates.inc" {
+      for (name, gate) in @builder.standard_gates {
+        b.symbols.bind({ value: name[:], span: path.span, }, Decl(Gate(gate)))
+      }
+      continue
+    }
+    guard stack.length() < 64 && !stack.contains(name) else {
+      raise path.span.build_error(
+        "cyclic or excessively nested include '\{name}'",
+      )
+    }
+    guard @qasm.read_include(include_path, name) is Some(source) else {
+      raise path.span.build_error("could not resolve include '\{name}'")
+    }
+    let included = parse_include(sources, name, source, path.span)
+    stack.push(name)
+    b.global_statements(included, sources, include_path, stack)
+    ignore(stack.pop())
+  }
+}
+
+///|
 fn Builder::global_statement(
   b : Builder,
   stmt : Spanned[Stmt],
 ) -> Unit raise BuildError {
   match stmt.value {
-    Include(path) => {
-      guard path.value is ("\"stdgates.inc\"" | "'stdgates.inc'") else {
-        raise path.span.build_error("unsupported include \{path.value}")
-      }
-      for (name, gate) in @builder.standard_gates {
-        b.symbols.bind({ value: name[:], span: path.span, }, Decl(Gate(gate)))
-      }
-    }
     QuantumDecl(ty, name) | LegacyDecl(ty, name) => ignore(b.register(ty, name))
     ClassicalDecl(ty, name, init) if ty.value is ArrayType(_, _) =>
       b.declare_array(ty, name, init)
