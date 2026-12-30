@@ -2,11 +2,14 @@
 package "Arcelyth/mqc/qasm3/internal/semantic"
 
 import {
+  "Arcelyth/mqc/maths",
   "Arcelyth/mqc/qasm3/internal/builder",
   "moonbitlang/core/bigint",
 }
 
 // Values
+pub const MaxIntegerBits : Int32 = 65536
+
 pub fn arithmetic_type(@builder.ArithmeticOp, Type, Type) -> Type?
 
 pub fn call_type(StringView, Array[Type], @builder.SourceRange) -> Type raise @builder.BuildError
@@ -45,7 +48,9 @@ pub fn ArrayRef::select(Self, ArrayView[Subscript], @builder.SourceRange) -> Sel
 pub fn ArrayRef::write(Self, EvalValue, @builder.SourceRange) -> Unit raise @builder.BuildError
 
 pub(all) enum EvalValue {
-  Integer(Int32, Type)
+  Integer(@bigint.BigInt, Type)
+  Complex(@maths.Complex, Int32?)
+  Angle(@bigint.BigInt, Int32?)
   Real(Double, Int32?)
   Boolean(Bool)
   Bits(@bigint.BigInt, Int32?)
@@ -54,7 +59,6 @@ pub(all) enum EvalValue {
 }
 pub fn EvalValue::arithmetic(Self, @builder.ArithmeticOp, Self, @builder.SourceRange) -> Self raise @builder.BuildError
 pub fn EvalValue::bit_pattern(Self, @builder.SourceRange) -> (@bigint.BigInt, Int32) raise @builder.BuildError
-pub fn EvalValue::coerce(Self, Type, @builder.SourceRange) -> Self raise @builder.BuildError
 pub fn EvalValue::compare_values(Self, Self, @builder.SourceRange) -> Int32 raise @builder.BuildError
 pub fn EvalValue::convert(Self, Type, @builder.SourceRange, explicit? : Bool) -> Self raise @builder.BuildError
 pub fn EvalValue::index(Self, Self, @builder.SourceRange, @builder.SourceRange) -> Self raise @builder.BuildError
@@ -97,7 +101,7 @@ pub fn Type::can_assign_to(Self, Self) -> Bool
 pub fn Type::can_borrow_as(Self, Self) -> Bool
 pub fn Type::can_cast_to(Self, Self) -> Bool
 pub fn Type::can_promote_to(Self, Self) -> Bool
-pub fn Type::fits_integer(Self, Int32) -> Bool
+pub fn Type::fits_integer(Self, @bigint.BigInt) -> Bool
 
 // Type aliases
 

@@ -83,3 +83,68 @@ test "a slice of an index set writes through in the selected order" {
   let ops = @qasm3.loads(source).instructions().collect()
   assert_eq(ops.map(op => op.targets()[0].id()), [2U, 3U])
 }
+
+///|
+test "integer arithmetic preserves low bits above double precision" {
+  let source =
+    #|const uint[64] high = 0xffff_ffff_ffff_ffff;
+    #|const uint[64] one = 1;
+    #|const int[64] signed = int[64](high);
+    #|const uint[8] low = uint[8](high - one);
+    #|const bool ok = signed == -1 && high + one == 0 && low == 254
+    #|    && high >> high == 0 && uint[64](9223372036854775808.0) == one << 63;
+    #|qubit[int(ok) + int(high % 7)] q;
+  assert_eq(@qasm3.loads(source).qids().length(), 2)
+}
+
+///|
+test "explicit narrowing preserves the sign bit and truncates fractions" {
+  let source =
+    #|const int[4] n = int[4](15.9);
+    #|const uint[4] u = uint[4](n);
+    #|const bool ok = n == -1 && u == 15 && int(-2.9) == -2;
+    #|qubit[int(ok)] q;
+  assert_eq(@qasm3.loads(source).qids().length(), 1)
+}
+
+///|
+test "angles round halfway to even and preserve bits through width changes" {
+  let source =
+    #|const angle[8] a = tau * (127.0 / 512.0);
+    #|const angle[4] b = a;
+    #|const uint[4] two = 2;
+    #|const angle[8] c = -(b * two);
+    #|const bool ok = bit[8](a) == "01000000" && bit[8](c) == "10000000";
+    #|qubit[int(ok) + c / a] q;
+  assert_eq(@qasm3.loads(source).qids().length(), 3)
+}
+
+///|
+test "complex constants support imaginary literals and principal roots" {
+  let source =
+    #|const complex[float[32]] z = 3.0 + 4 im;
+    #|const complex root = sqrt(z);
+    #|const bool ok = root == 2 + 1im && z / root == root && exp(0im) == 1;
+    #|qubit[int(ok)] q;
+  assert_eq(@qasm3.loads(source).qids().length(), 1)
+}
+
+///|
+test "bit slices preserve selection order and leading zeros" {
+  let source =
+    #|const uint[8] x = 0b10010011;
+    #|const bit[4] reversed = x[3:-1:0];
+    #|const bit[3] chosen = x[{7, 4, 3}];
+    #|qubit[int(reversed == "1100" && chosen == "011")] q;
+  assert_eq(@qasm3.loads(source).qids().length(), 1)
+}
+
+///|
+test "scalar bits and booleans accept integer initializers" {
+  let source =
+    #|const bit enabled = 1;
+    #|const bool disabled = 0;
+    #|const bit[4] mask = bit[4](bool(enabled));
+    #|qubit[int(!disabled && mask == "0001")] q;
+  assert_eq(@qasm3.loads(source).qids().length(), 1)
+}

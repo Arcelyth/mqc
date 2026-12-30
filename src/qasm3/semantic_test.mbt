@@ -122,8 +122,8 @@ test "an uncalled subroutine still checks both return types" {
 test "local declarations and assignments are checked before a subroutine is called" {
   for
     (source, message) in [
-      ("def f() { bool x = 1; }", "initializer type"),
-      ("def f() { bool x; x = 1; }", "assignment types"),
+      ("def f() { bool x = 1ns; }", "initializer type"),
+      ("def f() { bool x; x = 1ns; }", "assignment types"),
       ("def f() { const int x = 1; x += 1; }", "mutable local variable"),
       ("def f() { for int i in [0:1] i = 0; }", "mutable local variable"),
     ] {
@@ -156,5 +156,20 @@ test "bit loops require a scalar bit variable and a classical collection" {
       ("qubit[2] q; for bit b in q {}", "bit operand"),
     ] {
     assert_true(load_error(source).message.contains(message))
+  }
+}
+
+///|
+test "constant type errors are reported even in uncalled subroutines" {
+  for
+    (declaration, message) in [
+      ("const complex[float[16]] z = 1im;", "floating-point precision"),
+      ("const int[4] x = int[4](7) + int[4](1);", "does not fit"),
+      ("const bool b = 1im < 2im;", "comparison"),
+      ("const int n = mod(1im, 2im);", "invalid arguments"),
+    ] {
+    assert_true(
+      load_error("def f() { " + declaration + " }").message.contains(message),
+    )
   }
 }

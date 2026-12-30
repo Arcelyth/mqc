@@ -346,8 +346,6 @@ fn Builder::eval(
         expr.span.source_range(),
         explicit=true,
       )
-    Unary({ value: Neg, .. }, { value: Literal(Integer(text)), .. }) =>
-      integer_literal(text, expr.span, negative=true)
     Unary(op, arg) => eval_unary(eval(arg), op)
     Binary(op, left, right) => {
       let lhs = eval(left)
@@ -379,6 +377,7 @@ fn Builder::eval(
     }
     Index(base, { value: Items([Single(i)]), .. }) =>
       eval(base).index(eval(i), base.span.source_range(), i.span.source_range())
+    Index(base, idx) => eval_bit_slice(eval(base), idx, eval)
     Literal(literal) => eval_literal(literal, expr.span)
     _ => raise expr.span.build_error("unsupported constant expression")
   }
@@ -689,7 +688,7 @@ fn Builder::argument(
   guard value.ty().can_assign_to(target) else {
     raise expr.span.build_error("incompatible subroutine argument type")
   }
-  Local(target, Ref(Some(value.coerce(target, expr.span.source_range()))))
+  Local(target, Ref(Some(value.convert(target, expr.span.source_range()))))
 }
 
 ///|
@@ -774,7 +773,7 @@ fn Builder::run_statement(
     ClassicalDecl(ty, name, init) => {
       let target = resolve_type(ty, b.symbols)
       let value = init.map(i => {
-        b.eval(local_initializer(i)).coerce(target, i.span.source_range())
+        b.eval(local_initializer(i)).convert(target, i.span.source_range())
       })
       b.symbols.bind(name, Local(target, Ref(value)))
       Next
@@ -840,7 +839,7 @@ fn Builder::assign_local(
     let base = eval_name(b.symbols, name.value, name.span, false)
     let index = b.eval(i)
     let bit = base.index(index, span, i.span.source_range())
-    let updated = assigned_value(Some(bit), op, b.eval(expr)).coerce(
+    let updated = assigned_value(Some(bit), op, b.eval(expr)).convert(
       Bit(None),
       op.span.source_range(),
     )
@@ -852,7 +851,7 @@ fn Builder::assign_local(
     }
   } else {
     cell.val = Some(
-      assigned_value(cell.val, op, b.eval(expr)).coerce(
+      assigned_value(cell.val, op, b.eval(expr)).convert(
         ty,
         op.span.source_range(),
       ),
@@ -955,7 +954,7 @@ fn Builder::return_value(
     Measurement(qs, span) if bit_type(qs).can_assign_to(result) =>
       Measurement(qs, span)
     Scalar(v) if v.ty().can_assign_to(result) =>
-      Scalar(v.coerce(result, value.span.source_range()))
+      Scalar(v.convert(result, value.span.source_range()))
     _ => raise value.span.build_error("incompatible subroutine return type")
   }
 }
@@ -1336,7 +1335,7 @@ fn Builder::loop_values(
             "value does not fit the loop variable type",
           )
         }
-        value.coerce(ty, item.span.source_range())
+        value.convert(ty, item.span.source_range())
       })
       (values.length(), i => Index(values[i], on_read))
     }
@@ -1359,8 +1358,8 @@ fn Builder::loop_values(
       guard count <= 2147483647L else {
         raise bounds.span.build_error("loop count exceeds Int32")
       }
-      fn value(i : Int32) -> Int32 {
-        (start + step * i.to_int64()).to_int()
+      fn value(i : Int32) -> @bigint.BigInt {
+        @bigint.BigInt::from_int64(start + step * i.to_int64())
       }
       let n = count.to_int()
       if n > 0 && (!ty.fits_integer(value(0)) || !ty.fits_integer(value(n - 1))) {
@@ -1396,7 +1395,7 @@ fn Builder::loop_values(
         view.shape[0],
         i => {
           let element = view.read_at(i, span)
-          Local(ty, Ref(Some(element.coerce(ty, span))))
+          Local(ty, Ref(Some(element.convert(ty, span))))
         },
       )
     }

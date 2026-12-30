@@ -248,7 +248,7 @@ pub fn ArrayRef::write(
   guard self.shape.is_empty() && value.ty().can_assign_to(self.element) else {
     raise Invalid(span, "incompatible assignment types")
   }
-  self.cells[self.offset] = Some(value.coerce(self.element, span))
+  self.cells[self.offset] = Some(value.convert(self.element, span))
 }
 
 ///|

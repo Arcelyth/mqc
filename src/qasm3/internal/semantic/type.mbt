@@ -1,6 +1,8 @@
 ///|
-/// Represents the types used in semantic stage which has optional 
-/// widths represent either an explicitly specified bit width or not.
+pub const MaxIntegerBits : Int32 = 65536
+
+///|
+/// A width is present only when the program specifies one.
 ///
 /// Array types distinguish between statically sized arrays and references
 /// to arrays whose shape may be partially or dynamically known.
@@ -42,7 +44,9 @@ fn widens(source : Int32?, target : Int32?) -> Bool {
 /// Check promotions that do not require a cast in the source.
 pub fn Type::can_promote_to(self : Type, target : Type) -> Bool {
   match (self, target) {
-    (Bool, Int(_) | UInt(_) | Float(_) | Complex(_))
+    (Bool, Bit(None))
+    | (Bit(None), Bool)
+    | (Bool | Bit(None), Int(_) | UInt(_) | Float(_) | Complex(_))
     | (Int(_) | UInt(_), Float(_) | Complex(_)) => true
     (Int(a), Int(b))
     | (UInt(a), UInt(b))
@@ -58,6 +62,7 @@ pub fn Type::can_promote_to(self : Type, target : Type) -> Bool {
 pub fn Type::can_assign_to(self : Type, target : Type) -> Bool {
   match (self, target) {
     (Qubit(_) | Void | Stretch | ArrayRef(_, _, ..), _) => false
+    (Int(_) | UInt(_), Bool | Bit(None)) => true
     (Bit(a), Bit(b)) => a.unwrap_or(1) == b.unwrap_or(1)
     (Int(_) | UInt(_), Int(_) | UInt(_))
     | (Float(_), Float(_) | Complex(_) | Angle(_))
@@ -85,7 +90,7 @@ pub fn Type::can_cast_to(self : Type, target : Type) -> Bool {
     | (Float(_), Angle(_))
     | (Angle(_), Bool | Angle(_))
     | (Bit(_), Bool) => true
-    (Bool, Bit(w)) => w.unwrap_or(1) == 1
+    (Bool, Bit(_)) => true
     (Bit(a), Bit(b)) => a.unwrap_or(1) == b.unwrap_or(1)
     (Bit(w), Int(Some(n)) | UInt(Some(n)) | Angle(Some(n)))
     | (Int(Some(n)) | UInt(Some(n)) | Angle(Some(n)), Bit(w)) =>
@@ -95,19 +100,16 @@ pub fn Type::can_cast_to(self : Type, target : Type) -> Bool {
 }
 
 ///|
-/// Check a value from the current Int32 evaluator without truncating it.
-pub fn Type::fits_integer(self : Type, value : Int32) -> Bool {
+/// Check an initializer or loop value before converting it.
+pub fn Type::fits_integer(self : Type, value : @bigint.BigInt) -> Bool {
   match self {
-    Int(None) => true
+    Int(None) => value.bit_length() <= MaxIntegerBits
     Int(Some(width)) => {
-      if width >= 32 {
-        return true
-      }
-      let limit = 1 << (width - 1)
-      value >= -limit && value < limit
+      let magnitude = if value < 0N { -value - 1N } else { value }
+      magnitude.bit_length() < width
     }
-    UInt(None) => value >= 0
-    UInt(Some(width)) => value >= 0 && (width >= 31 || value < 1 << width)
+    UInt(None) => value >= 0N && value.bit_length() <= 32
+    UInt(Some(width)) => value >= 0N && value.bit_length() <= width
     _ => false
   }
 }
@@ -215,18 +217,25 @@ pub fn call_type(
     ("sizeof", [ArrayRef(_, _, ..) | ArrayType(_, _)])
     | ("sizeof", [ArrayRef(_, _, ..) | ArrayType(_, _), Int(_) | UInt(_)]) =>
       UInt(None)
-    ("rotl" | "rotr", [Bit(_) | UInt(Some(_)) as value, Int(_) | UInt(_)]) =>
-      value
-    ("popcount", [Bit(_)]) => UInt(None)
+    (
+      "rotl"
+      | "rotr",
+      [Bit(_) | UInt(Some(_)) | Angle(Some(_)) as value, Int(_) | UInt(_)],
+    ) => value
+    ("popcount", [Bit(_) | UInt(Some(_)) | Angle(Some(_))]) => UInt(None)
     ("sin" | "cos" | "tan", [Angle(_)]) => Float(None)
-    ("pow" | "mod", [a, b]) => {
+    ("exp" | "sqrt", [Complex(_) as ty]) => ty
+    ("mod", [Int(_) | UInt(_) | Float(_) as a, Int(_) | UInt(_) | Float(_) as b]
+    )
+    | ("pow", [a, b]) => {
       guard numeric_type(a, b) is Some(result) else {
         raise Invalid(span, "expected numeric arguments")
       }
       result
     }
-    (_, [Int(_) | UInt(_) | Float(_)]) if @builder.math_function(name)
-      is Some(_) => Float(None)
+    (_, [Float(w)]) if @builder.math_function(name) is Some(_) => Float(w)
+    (_, [Int(_) | UInt(_)]) if @builder.math_function(name) is Some(_) =>
+      Float(None)
     _ => raise Invalid(span, "invalid arguments for '\{name}'")
   }
 }

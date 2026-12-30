@@ -7,7 +7,7 @@ test "select keeps sliced dimensions and writes through a reversed column" {
     span,
   )
   assert_eq(column.shape, [3])
-  column.select([Single(0, span)], span).write(Integer(7, Int(None)), span)
+  column.select([Single(0, span)], span).write(Integer(7N, Int(None)), span)
   let cell = matrix.select([Single(2, span), Single(1, span)], span)
-  assert_true(cell.read(span) is Integer(7, _))
+  assert_true(cell.read(span) is Integer(n, _) && n == 7N)
 }

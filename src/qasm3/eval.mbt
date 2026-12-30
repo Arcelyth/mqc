@@ -72,7 +72,6 @@ fn eval_name(
 fn integer_literal(
   text : StringView,
   span : Span,
-  negative~ : Bool = false,
 ) -> EvalValue raise @builder.BuildError {
   let digits = text.replace_all(old="_", new="")
   let (value, radix) = match digits[:] {
@@ -81,10 +80,11 @@ fn integer_literal(
     ['0', 'o', .. rest] => (rest, 8)
     _ => (digits[:], 10)
   }
-  // Parse the sign with the digits so the smallest Int32 fits.
-  let signed = if negative { ("-" + value.to_owned())[:] } else { value }
-  let n = @string.parse_int(signed, radix~) catch {
-    _ => raise span.build_error("integer outside supported range")
+  let n = @string.parse_bigint(value, radix~) catch {
+    _ => raise span.build_error("invalid integer literal")
+  }
+  guard n.bit_length() <= @semantic.MaxIntegerBits else {
+    raise span.build_error("integer literal is too large")
   }
   Integer(n, Int(None))
 }
@@ -93,14 +93,14 @@ fn integer_literal(
 fn float_literal(
   text : StringView,
   span : Span,
-) -> EvalValue raise @builder.BuildError {
+) -> Double raise @builder.BuildError {
   let n = @string.parse_double(text.replace_all(old="_", new="")) catch {
     _ => raise span.build_error("invalid float literal")
   }
   guard n.is_finite() else {
     raise span.build_error("float literal must be finite")
   }
-  Real(n, None)
+  n
 }
 
 ///|
@@ -113,7 +113,7 @@ fn eval_literal(
     Timing(text) =>
       Duration(@builder.duration_literal(text, span.source_range()))
     Integer(text) => integer_literal(text, span)
-    Float(text) => float_literal(text, span)
+    Float(text) => Real(float_literal(text, span), None)
     Bits(text) => {
       let digits = text[1:text.length() - 1].replace_all(old="_", new="")
       let bits = @string.parse_bigint(digits, radix=2) catch {
@@ -121,7 +121,10 @@ fn eval_literal(
       }
       Bits(bits, Some(digits.length()))
     }
-    Imaginary(_) => raise span.build_error("complex values are unsupported")
+    Imaginary(text) => {
+      let im = float_literal(text[:text.length() - 2].trim(), span)
+      Complex(@maths.Complex::new(0.0, im), None)
+    }
   }
 }
 
@@ -154,8 +157,6 @@ fn eval_const_expr(
         expr.span.source_range(),
         explicit=true,
       )
-    Unary({ value: Neg, .. }, { value: Literal(Integer(text)), .. }) =>
-      integer_literal(text, expr.span, negative=true)
     Unary(op, arg) => eval_unary(eval(arg), op)
     Binary(op, left, right) => {
       let lhs = eval(left)
@@ -189,6 +190,7 @@ fn eval_const_expr(
     }
     Index(base, { value: Items([Single(i)]), .. }) =>
       eval(base).index(eval(i), base.span.source_range(), i.span.source_range())
+    Index(base, idx) => eval_bit_slice(eval(base), idx, eval)
     Literal(literal) => eval_literal(literal, expr.span)
     _ => raise expr.span.build_error("unsupported constant expression")
   }
@@ -239,14 +241,15 @@ fn eval_bitwise(
   let (a, w) = lhs.bit_pattern(span)
   let value = match op {
     ShiftLeft | ShiftRight => {
-      let count = rhs.integer(span)
-      guard count >= 0 else { raise Invalid(span, "negative shift count") }
-      if count >= w {
+      guard rhs is Integer(count, _) && count >= 0N else {
+        raise Invalid(span, "negative shift count")
+      }
+      if count.compare_int(w) >= 0 {
         0N
       } else if op is ShiftRight {
-        a >> count
+        a >> count.to_int()
       } else {
-        (a << count) & ((1N << w) - 1N)
+        (a << count.to_int()) & ((1N << w) - 1N)
       }
     }
     _ => {
@@ -304,7 +307,7 @@ fn array_size(
   guard axis >= 0 && axis < shape.length() else {
     raise span.build_error("sizeof dimension out of bounds")
   }
-  Integer(shape[axis], UInt(None))
+  Integer(@bigint.BigInt::from_int(shape[axis]), UInt(None))
 }
 
 ///|
@@ -452,6 +455,40 @@ fn eval_array(
     )
   }
   view
+}
+
+///|
+fn eval_bit_slice(
+  value : EvalValue,
+  idx : Spanned[IndexList],
+  eval : Eval,
+) -> EvalValue raise BuildError {
+  let span = idx.span.source_range()
+  let (bits, width) = value.bit_pattern(span)
+  let positions = bit_positions(idx, width, eval)
+  let mut result = 0N
+  for i, position in positions {
+    if ((bits >> position) & 1N) != 0N {
+      result = result | (1N << i)
+    }
+  }
+  Bits(result, Some(positions.length()))
+}
+
+///|
+fn bit_positions(
+  idx : Spanned[IndexList],
+  width : Int32,
+  eval : Eval,
+) -> Array[Int32] raise BuildError {
+  match eval_indices(idx, eval) {
+    [Set(items)] => @semantic.index_set(items, width, idx.span.source_range())
+    [Range(start, step, stop, span)] => {
+      let (first, count) = @semantic.slice_range(start, step, stop, width, span)
+      Array::makei(count, i => first + i * step)
+    }
+    _ => raise idx.span.build_error("expected one bit range or index set")
+  }
 }
 
 ///|

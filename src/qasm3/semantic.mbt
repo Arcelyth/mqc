@@ -11,6 +11,24 @@ fn resolve_type(
     n
   }
 
+  fn precision(expr : Spanned[Expr]) -> Int32 raise @builder.BuildError {
+    let n = size(expr)
+    guard n is (32 | 64) else {
+      raise expr.span.build_error("unsupported floating-point precision")
+    }
+    n
+  }
+
+  fn width(expr : Spanned[Expr]) -> Int32 raise @builder.BuildError {
+    let n = size(expr)
+    guard n <= @semantic.MaxIntegerBits else {
+      raise expr.span.build_error(
+        "integer width exceeds \{@semantic.MaxIntegerBits} bits",
+      )
+    }
+    n
+  }
+
   fn dimensions(
     sizes : Array[Spanned[Expr]],
   ) -> ReadOnlyArray[Int32] raise @builder.BuildError {
@@ -38,16 +56,22 @@ fn resolve_type(
   match ty.value {
     Bit(w) | CReg(w) => Bit(w.map(size))
     Qubit(w) | QReg(w) => Qubit(w.map(size))
-    Int(w) => Int(w.map(size))
-    UInt(w) => UInt(w.map(size))
-    Float(w) => Float(w.map(size))
-    Angle(w) => Angle(w.map(size))
+    Int(w) => Int(w.map(width))
+    UInt(w) => UInt(w.map(width))
+    Float(w) => Float(w.map(precision))
+    Angle(w) => {
+      let bits = w.map(size)
+      if bits is Some(n) && n > 64 {
+        raise ty.span.build_error("angle width exceeds 64 bits")
+      }
+      Angle(bits)
+    }
     Complex(None) => Complex(None)
     Complex(Some(base)) => {
       guard base.value is Float(w) else {
         raise base.span.build_error("complex components must be floats")
       }
-      Complex(w.map(size))
+      Complex(w.map(precision))
     }
     Bool => Bool
     Duration => Duration
@@ -505,11 +529,10 @@ fn check_local_statement(
   match stmt.value {
     Constant(ty, name, init) => {
       let target = resolve_type(ty, symbols)
+      let value = eval_constant(symbols, init)
       let symbol : Symbol = Const(
-        eval_constant(symbols, init).convert(target, init.span.source_range()),
-      ) catch {
-        _ => Typed(target)
-      }
+        value.convert(target, init.span.source_range()),
+      )
       symbols.bind(name, symbol)
     }
     Alias(name, parts) => {
@@ -532,7 +555,14 @@ fn check_local_statement(
       let target = resolve_type(ty, symbols)
       guard !(ty.value is ArrayType(_, _)) &&
         target
-        is (Bool | Bit(_) | Int(_) | UInt(_) | Float(_) | Angle(_) | Duration) else {
+        is (Bool
+        | Bit(_)
+        | Int(_)
+        | UInt(_)
+        | Float(_)
+        | Complex(_)
+        | Angle(_)
+        | Duration) else {
         raise ty.span.build_error("expected a supported scalar type")
       }
       if init is Some(i) {
@@ -732,6 +762,13 @@ fn indexed_type(
   idx : Spanned[IndexList],
   depth : Int32,
 ) -> @semantic.Type raise BuildError {
+  if base is (Bit(Some(w)) | Int(Some(w)) | UInt(Some(w)) | Angle(Some(w))) &&
+    !(idx.value is Items([Single(_)])) {
+    let positions = bit_positions(idx, w, e => {
+      eval_const_expr(symbols, e, depth~)
+    })
+    return Bit(Some(positions.length()))
+  }
   let mut ty = base
   let mut kept = 0
   match idx.value {
