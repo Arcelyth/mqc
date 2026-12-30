@@ -6,6 +6,44 @@ This file records notable changes to MQC.
 
 ### Added
 
+- Decompose standard gates with `Instruction::decompose` and
+  `Circuit::decompose`. Use `@transformer.transform_basis` with a
+  `BasisGateSet` to express a circuit in a chosen set of gates.
+- Build reusable circuits with `@circuit.qft`, `@circuit.qpe`,
+  `@circuit.grover_diffusion`, and `@circuit.grover_operator`.
+- Select a branch with `Circuit::switch` using an integer, a measurement
+  result, or a group of classical bits. Both simulators execute the selected
+  branch and support an optional default case.
+- Add delays with `@mqc.delay` and group instructions with `Circuit::box`.
+  OpenQASM 3 import and export preserve delays, box durations, and switch
+  cases. Ideal simulation executes the box contents and ignores elapsed time.
+- Import and export OpenQASM 3 programs that mix physical qubits such as
+  `$0` with declared qubits. Use `Circuit::set_physical_qubit` and
+  `Circuit::physical_qubit` to assign and inspect hardware addresses.
+- Import OpenQASM 3 `let` aliases, slices, index sets, and concatenated
+  registers. Iterate over arrays, bit registers, and explicit sets with `for`.
+- Expand OpenQASM 3 subroutines with local assignments, early returns,
+  and readonly or mutable references to multidimensional arrays.
+- Evaluate OpenQASM 3 constant expressions with wide integers, fixed-width
+  angles, and complex numbers. Support explicit casts and bit slicing.
+- Add examples for [loading OpenQASM 3](examples/load_qasm3), [gate decomposition](examples/gate_decomposition), [Grover search](examples/grover), [Shor](examples/shor).
+
+### Changed
+
+- Replace the OpenQASM 2 `resolve_include` callback with `include_path`.
+  Both importers search the listed directories in order, including for
+  nested includes. The default search path is empty. The built-in
+  `qelib1.inc` and `stdgates.inc` remain available.
+
+### Fixed
+
+- Keep sums of repeated symbolic global phases shallow enough to re-import
+  without exceeding the parser's nesting limit.
+
+## [0.2.3] - 2026-12-14
+
+### Added
+
 - Parse OpenQASM 3.0 and 3.1 with `@qasm3.parse`. Build a circuit from the
   syntax tree with `Program::to_circuit` or directly from source with
   `@qasm3.loads`. The importer expands user-defined gates and register calls.
@@ -43,7 +81,6 @@ This file records notable changes to MQC.
   evaluate their conditions independently.
 - Preserve parameter and register names when exporting symbolic rotations
   would otherwise introduce a name conflict with `stdgates.inc`.
-  without exceeding the parser's nesting limit.
 
 ### Removed
 
@@ -132,6 +169,7 @@ This file records notable changes to MQC.
 - State-vector simulation, shot sampling, and a Bell-state example.
 
 [Unreleased]: #unreleased
+[0.2.3]: https://mooncakes.io/docs/Arcelyth/mqc@0.2.3
 [0.2.1]: https://mooncakes.io/docs/Arcelyth/mqc@0.2.1
 [0.2.0]: https://mooncakes.io/docs/Arcelyth/mqc@0.2.0
 [0.1.6]: https://mooncakes.io/docs/Arcelyth/mqc@0.1.6
