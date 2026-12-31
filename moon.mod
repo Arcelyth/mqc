@@ -1,6 +1,6 @@
 name = "Arcelyth/mqc"
 
-version = "0.2.3"
+version = "0.2.6"
 
 readme = "README.mbt.md"
 

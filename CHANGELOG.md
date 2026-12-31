@@ -4,6 +4,8 @@ This file records notable changes to MQC.
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-12-31
+
 ### Added
 
 - Decompose standard gates with `Instruction::decompose` and
@@ -169,6 +171,7 @@ This file records notable changes to MQC.
 - State-vector simulation, shot sampling, and a Bell-state example.
 
 [Unreleased]: #unreleased
+[0.2.6]: https://mooncakes.io/docs/Arcelyth/mqc@0.2.6
 [0.2.3]: https://mooncakes.io/docs/Arcelyth/mqc@0.2.3
 [0.2.1]: https://mooncakes.io/docs/Arcelyth/mqc@0.2.1
 [0.2.0]: https://mooncakes.io/docs/Arcelyth/mqc@0.2.0
